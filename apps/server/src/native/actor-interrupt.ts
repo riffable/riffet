@@ -159,20 +159,19 @@ function waitForRunStop(deps: ActorControlDeps, sessionId: string, receipt: Stop
           }
           const terminal = details.terminalId ? deps.store.findTerminal(details.terminalId) : undefined;
           if (terminal && (terminal.sessionId !== sessionId || terminal.projectId !== session.projectId)) throw runStopChanged();
-          if (details.terminalId && (!terminal || terminal.id !== session.terminalId
-            || terminal.state !== 'exited' && details.terminalEpoch !== undefined && terminal.epoch !== details.terminalEpoch)) {
-            // Startup can recover the prompt from the old lease after rebinding its terminal. That
+          if (details.terminalId && (!terminal || terminal.id !== session.terminalId)) {
+            // Startup can recover the prompt from the old terminal after replacing it. That
             // evidence still belongs to the original Run, but its prior stop cannot be confirmed.
             throw recovering ? runStopUnconfirmed() : runStopChanged();
           }
           if (details.nativeSessionId && session.nativeSessionId && details.nativeSessionId !== session.nativeSessionId) throw runStopChanged();
-          if (!details.nativeSessionId || !session.nativeSessionId || session.terminalId && (!terminal || details.terminalEpoch === undefined)) return;
+          if (!details.nativeSessionId || !session.nativeSessionId || session.terminalId && !terminal) return;
           const active = deps.readStatus(sessionId)?.activeTurn;
           if (active && (active.nativeSessionId !== details.nativeSessionId || active.turnId !== details.nativeTurnId
             || active.ownerRunId && active.ownerRunId !== run.id)) throw runStopChanged();
           const stop: NativeStopRequest = {
             requestId: receipt.request.requestId, nativeSessionId: details.nativeSessionId, ...(details.nativeTurnId ? { turnId: details.nativeTurnId } : {}),
-            ...(terminal ? { terminalId: terminal.id, terminalEpoch: terminal.state === 'exited' ? terminal.epoch : details.terminalEpoch } : {}),
+            ...(terminal ? { terminalId: terminal.id, terminalEpoch: terminal.epoch } : {}),
           };
           if ((!active || !details.nativeTurnId || !details.nativeMessageId || !runningStateRun(run, 'native/actor-interrupt.awaitRunStop.running'))
             && !ownedStopTarget(deps, sessionId, stop, run.id)) return;
@@ -409,10 +408,9 @@ export function beginInterrupt(deps: ActorControlDeps, sessionId: string, {
         if (run && (!run.native || steerRun(run, 'native/actor-interrupt.interrupt.runStop.steer') && !queueOnly
           || queueReleasedRun(run, 'native/actor-interrupt.interrupt.runStop.released'))) throw runStopChanged();
         const ended = run && endedBeforeStop(run, false);
-        if (!ended && run?.native?.terminalId && run.native.terminalEpoch !== undefined) {
+        if (!ended && run?.native?.terminalId) {
           const terminal = deps.store.findTerminal(run.native.terminalId);
-          if (session.terminalId !== run.native.terminalId || !terminal
-            || terminal.state !== 'exited' && terminal.epoch !== run.native.terminalEpoch) throw runStopChanged();
+          if (session.terminalId !== run.native.terminalId || !terminal) throw runStopChanged();
         }
         if (!ended && !queueOnly && run?.native?.nativeTurnId && run.native.nativeMessageId) {
           const active = deps.readStatus(sessionId)?.activeTurn;

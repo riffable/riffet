@@ -11,7 +11,7 @@ import type { NativeDispatcherBackend } from './dispatch.js';
 import type { ExecutionAdapter } from './execution-adapter.js';
 import { executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 import { holdsUnconfirmed, turnEndEvidence, type Admission } from './lane.js';
-import { recoverableStreamedStops } from './stop-receipt.js';
+import { recoverableStreamedStops, runMatchesStopRuntime } from './stop-receipt.js';
 import { withinStopStage } from './actor-interrupt.js';
 
 const now = () => Date.now();
@@ -96,9 +96,8 @@ export function buildInputReleaseBlockage(
   const token = createHash('sha256').update(JSON.stringify([session.id, run?.id, since,
     run?.native?.nativeTurnId, session.nativeSessionId, session.nativeRuntime, session.terminalId,
     terminal ? terminal.epoch : undefined, hold?.since, hold?.pid])).digest('base64url');
-  const canRetire = !hold && run?.native && deps.native.terminateRuntime && run.native.nativeSessionId === session.nativeSessionId
-    && (!run.native.terminalId || run.native.terminalId === session.terminalId
-      || deps.store.findTerminal(run.native.terminalId)?.state === 'exited');
+  const canRetire = !hold && Boolean(run && deps.native.terminateRuntime
+    && runMatchesStopRuntime(deps.store, session, run, { allowExitedOriginal: true }));
   const liveTerminal = terminal && terminal.state !== 'exited' ? terminal : undefined;
   const terminalDraft = !hold && !stopUnconfirmed && run?.native?.diagnostic?.code === 'NATIVE_INPUT_PARTIAL';
   const terminalAttention = liveTerminal && status?.phase === 'idle' && !status.interaction && !status.requiredAction

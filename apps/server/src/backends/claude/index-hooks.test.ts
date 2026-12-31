@@ -301,7 +301,7 @@ describe('Claude prompt claiming and late confirmation', () => {
     }
   };
 
-  it.each(['turn', 'epoch'])('refuses targeted Stop when the %s changes during its last screen read', async changed => {
+  it.each(['turn', 'terminal'])('refuses targeted Stop when the %s changes during its last screen read', async changed => {
     const h = await makeHarness();
     await h.open();
     await h.deliverSessionStart('default');
@@ -315,16 +315,45 @@ describe('Claude prompt claiming and late confirmation', () => {
       const value = await screen(id);
       if (++reads === 1) {
         if (changed === 'turn') await h.deliver({ hook_event_name: 'UserPromptSubmit', session_id: session.nativeSessionId, prompt_id: 'new-stop-turn', prompt: 'new task' });
-        else {
-          const get = h.host.terminal.get;
-          h.host.terminal.get = key => key === id ? Promise.resolve({ ...terminal, epoch: terminal.epoch + 1 }) : get(key);
-        }
+        else h.host.updateSession(session.id, { terminalId: 'replacement-terminal-id' });
       }
       return value;
     };
     await expect(h.adapter.interrupt(h.host, session, h.profile, { expectedStop: { requestId: 'targeted-stop', nativeSessionId: session.nativeSessionId!,
       turnId: 'original-stop-turn', terminalId: terminal.id, terminalEpoch: terminal.epoch } })).rejects.toMatchObject({ code: 'NATIVE_STOP_TARGET_CHANGED' });
     expect(writes).toBe(0);
+  });
+
+  it('continues targeted Stop and reports onAccepted when terminal epoch bumps mid-stop on the same terminal', async () => {
+    const h = await makeHarness();
+    await h.open();
+    await h.deliverSessionStart('default');
+    const session = h.getSession();
+    await h.deliver({ hook_event_name: 'UserPromptSubmit', session_id: session.nativeSessionId, prompt_id: 'epoch-stop-turn', prompt: 'long task' });
+    const terminal = await h.host.terminal.get(session.terminalId!);
+    const get = h.host.terminal.get;
+    h.host.terminal.get = key => key === terminal.id ? Promise.resolve({ ...terminal, epoch: terminal.epoch + 4 }) : get(key);
+    const onAccepted = vi.fn();
+    const origKeys = h.host.terminal.sendKeys;
+    h.host.terminal.sendKeys = async (id, keys, opts) => {
+      await origKeys(id, keys, opts);
+      await appendRows(h, humanRow('epoch-stop-turn', 'long task'), {
+        type: 'user', uuid: 'interrupt-row', timestamp: new Date().toISOString(),
+        message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] },
+      });
+    };
+    const outcome = await h.adapter.interrupt(h.host, session, h.profile, {
+      expectedStop: {
+        requestId: 'targeted-stop-epoch-drift',
+        nativeSessionId: session.nativeSessionId!,
+        turnId: 'epoch-stop-turn',
+        terminalId: terminal.id,
+        terminalEpoch: terminal.epoch,
+      },
+      onAccepted,
+    });
+    expect(outcome).toMatchObject({ kind: 'interrupted', turnId: 'epoch-stop-turn' });
+    expect(onAccepted).toHaveBeenCalledWith({ nativeSessionId: session.nativeSessionId!, turnId: 'epoch-stop-turn' });
   });
 
   it('keeps a manually typed copy of an earlier message on Stop and on the next send', async () => {

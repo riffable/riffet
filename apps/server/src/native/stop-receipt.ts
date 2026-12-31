@@ -1,4 +1,4 @@
-import type { NativeDeliveryState, NativeStopRequest, TerminalInfo } from '../../../../packages/contracts/src/index.js';
+import type { NativeDeliveryState, NativeStopRequest, Run, Session, TerminalInfo } from '../../../../packages/contracts/src/index.js';
 import type { NativeStopState } from '../../../../packages/contracts/src/control.js';
 import { WORKBENCH_APPEARANCE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { NativeInterruptOutcome } from '../backends/types.js';
@@ -94,15 +94,41 @@ export function stopFingerprint(stop: NativeStopRequest, operation: string, repl
     stop.terminalId ?? null, stop.terminalEpoch ?? null, replacementFingerprint ?? null]);
 }
 
+/**
+ * Single authoritative runtime-ownership check for stop and forced-retirement paths.
+ *
+ * `terminalId` identifies the CLI process instance (`TerminalService.create` always allocates a new UUID).
+ * `terminal.epoch` is only a short PTY write lease (bumped whenever a viewer opens/closes the terminal drawer
+ * or mux reattaches) and must never invalidate stop ownership of the same running CLI process.
+ */
+export function runMatchesStopRuntime(
+  store: Store,
+  session: Session,
+  run: Run,
+  options: { allowExitedOriginal?: boolean } = {},
+): boolean {
+  const native = run.native;
+  if (!native) return false;
+  if ((native.nativeSessionId ?? '') !== (session.nativeSessionId ?? '')) return false;
+  if (session.terminalId) {
+    if (native.terminalId === session.terminalId) {
+      const terminal = store.findTerminal(session.terminalId);
+      return Boolean(terminal && terminal.sessionId === session.id && terminal.projectId === session.projectId);
+    }
+    if (!options.allowExitedOriginal) return false;
+    return !native.terminalId || store.findTerminal(native.terminalId)?.state === 'exited';
+  }
+  if (!native.terminalId) return Boolean(native.nativeSessionId);
+  return Boolean(native.nativeSessionId) && store.findTerminal(native.terminalId)?.state !== 'running';
+}
+
 export function assertStopBinding(store: Store, sessionId: string, stop: NativeStopRequest, receipt?: StopReceipt): void {
   const session = store.getSession(sessionId);
   const terminalId = receipt?.terminalId ?? stop.terminalId;
-  const epoch = receipt?.terminalEpoch ?? stop.terminalEpoch;
   let terminal: TerminalInfo | undefined;
   if (terminalId) { try { terminal = store.getTerminal(terminalId); } catch { /* missing identity is not a stop receipt */ } }
   if ((session.nativeSessionId ?? '') !== stop.nativeSessionId
     || (terminalId !== undefined && (session.terminalId !== terminalId || !terminal || terminal.sessionId !== sessionId || terminal.projectId !== session.projectId))
-    || (epoch !== undefined && terminal?.epoch !== epoch)
     || (receipt && session.terminalId && !terminalId)) {
     throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The original task changed; no stop was sent', 409);
   }
@@ -126,9 +152,8 @@ export function pendingStopWrite(store: Store, sessionId: string, exceptRequestI
     if (receipt.state !== 'pending' || !turnId || !needsStopJournal(outcome)
       || receipt.request.requestId === exceptRequestId || receipt.request.nativeSessionId !== (session.nativeSessionId ?? '')
       || receipt.terminalId !== session.terminalId) return false;
-    if (receipt.terminalId === undefined || receipt.terminalEpoch === undefined) return true;
-    try { return store.getTerminal(receipt.terminalId).epoch === receipt.terminalEpoch; }
-    catch { return false; }
+    if (receipt.terminalId === undefined) return true;
+    return store.findTerminal(receipt.terminalId) !== undefined;
   });
 }
 

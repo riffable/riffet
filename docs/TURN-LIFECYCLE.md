@@ -112,9 +112,9 @@ dispatch 日志只记 `cause: observation`，不记是哪条观测、来自哪�
 
 Web 在 `/cancel`、`runs/:runId/cancel`、`interrupt-and-send` 和 `send-now` 上用 `delivery=stream`。服务端先校验目标和能力，按会话及 `requestId` 保存回执，返回 202。替换请求同时保存或保留原 Run，并返回它；同一事务把它拦在普通派发之外。旧客户端省略该参数，等待原有结局。
 
-会话控制帧继续报告 `stopping`，并用 `control.stops` 报告对应请求的受理、停止、撤回、已经结束、未确认或拒绝。点击时已知回合便带回合和终端租约。尚未绑定时用主消息的 `commandId`，栅栏前撤回，栅栏后在原回合绑定且仍活动时执行。停止绑定等待至多 15 秒，超过窗口、回合已变或终端 epoch 已变时释放等待。锁内及写入前重新核对目标。放行替换前，如已确认停止但 Journal 写入失败，保留队列栅栏直到核对或补写。
+会话控制帧继续报告 `stopping`，并用 `control.stops` 报告对应请求的受理、停止、撤回、已经结束、未确认或拒绝。点击时已知回合便带回合和终端实例 ID（`terminalId`）。尚未绑定时用主消息的 `commandId`，栅栏前撤回，栅栏后在原回合绑定且仍活动时执行。停止绑定等待至多 15 秒，超过窗口、回合已变或终端实例已更换（新 `terminalId`）时释放等待；打开/关闭终端抽屉或 mux 重连引起的 `terminal.epoch` 递增不改变进程归属，不会令停止失效。锁内及写入前重新核对目标。放行替换前，如已确认停止但 Journal 写入失败，保留队列栅栏直到核对或补写。
 
-对可以认领的前台回合，用户一次点击授权完成停止。actor 先采用该回合已有的结束证据。驱动在 5 秒内报告属于原生会话和原回合的取消受理协议回执时，软停止可继续等结束证据，最多 13 秒；软停和回收共享 23 秒预算。受理回执只延长等待，不结算 Run。驱动已能确认结束时可提前结算。失去确认时，actor 核对 Run、原生会话、回合及终端 epoch，关闭该会话的 CLI，包括它的后台任务和子 Agent，并把原 Run 结算为中断。回执仍为 `stopped`，Run 诊断写入 `NATIVE_STOP_FORCED`。清掉终端和进程绑定后才放行排队消息，原生会话 ID 供下一次启动恢复。原 Run 从停止到恢复都不回到可派发状态。
+对可以认领的前台回合，用户一次点击授权完成停止。actor 先采用该回合已有的结束证据。驱动在 5 秒内报告属于原生会话和原回合的取消受理证据（含协议响应或 TUI 已写入中断键 `Escape`/`Ctrl+C`）时，软停止可继续等结束证据，最多 13 秒；软停和回收共享 23 秒预算，并扣除单次事件循环卡顿造成的未计时延。受理回执只延长等待，不结算 Run。驱动已能确认结束时可提前结算。失去确认时，actor 通过统一运行时归属判定（`runMatchesStopRuntime`，校验会话、原生会话与 `terminalId`，不校验短写租约 `terminalEpoch`）核对归属后，关闭该会话的 CLI，包括它的后台任务和子 Agent，并把原 Run 结算为中断。回执仍为 `stopped`，Run 诊断写入 `NATIVE_STOP_FORCED`。清掉终端和进程绑定后才放行排队消息，原生会话 ID 供下一次启动恢复。原 Run 从停止到恢复都不回到可派发状态。
 
 会话交给用户终端时，只释放 Riffet 的 Run，回执为 `stopped`，Run 提示可在该终端结束 CLI。保留终端接管期间的排队限制。用户终端结束或交还控制权后，排队消息继续。
 
@@ -137,13 +137,13 @@ Web 在 `/cancel`、`runs/:runId/cancel`、`interrupt-and-send` 和 `send-now` �
 
 | 后端 | 可延长窗口的取消受理正证据 | 结束证据 |
 |---|---|---|
-| Claude Code | 当前没有提前受理回执，使用无回执窗口 | Stop hook / 原回合 Journal |
+| Claude Code | 主回合成功写入 `Escape` 中断键后上报 `onAccepted` | Stop hook / 原回合 Journal |
 | Codex、TRAE | 原 thread / turn 的 `turn/interrupt` 成功响应 | 原 turn 的 completed 通知和 Journal |
 | Pi | 原 entry 的 `abort` 成功响应 | `agent_settled` 和 Journal |
 | DSH | 当前没有提前受理回执；`session/interrupt` 响应已经等待 `whenIdle` | 原回合 Journal |
 | Droid | 原活动 user-message 的 `droid.interrupt_session` 成功响应 | 原回合的协议结束和 Journal |
 | Antigravity | 原 cascade / execution 的 `CancelCascadeInvocation` 成功响应 | 原 execution 的协议结束记录 |
-| Cursor | 当前没有提前受理回执，使用无回执窗口 | 原回合的 hook、原生存储和 Journal |
+| Cursor | 主回合成功写入 `Ctrl+C` 或审批取消键后上报 `onAccepted` | 原回合的 hook、原生存储和 Journal |
 | Grok | 当前没有提前受理回执，使用无回执窗口 | StopCancelled hook / 原回合 Journal |
 
 健康停止实测（2026-12-09，macOS，真实 CLI + 假 LLM）：普通轮每种支持状态 5 次，共 130 次；高负载三个后端并行，快的后端补跑以维持并发，计入补测共 193 次。所有有效停止均软停结算，NATIVE_STOP_FORCED 为 0。Droid 高负载有两次准备阶段已无活动前台回合，未发停止，单列并补齐有效采样。Pi 未提供子调用工具。Grok 的 Task 子调用直接按原生工具表验证。

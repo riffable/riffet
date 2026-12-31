@@ -853,4 +853,31 @@ describe('watchSurface event wake', () => {
     service.dispose(session.id);
     expect(listeners.size).toBe(0);
   });
+
+  it('reports onAccepted on Ctrl+C and exits interact immediately when the stop signal aborts', async () => {
+    const cli = new FakeCursorCli();
+    cli.turn = 'processing';
+    const { service, session, host } = harness(cli);
+    session.nativeSessionId = 'chat-1';
+    let resolveAccepted!: () => void;
+    const accepted = new Promise<void>(resolve => { resolveAccepted = resolve; });
+    const onAccepted = vi.fn(() => { resolveAccepted(); });
+    const controller = new AbortController();
+    // Simulate a stuck CLI that never transitions to idle after Ctrl+C.
+    host.control!.keys = async keys => {
+      cli.keys.push(...keys);
+    };
+    const started = Date.now();
+    const pending = service.interrupt(session, {
+      expectedStop: { requestId: 'stop-abort', nativeSessionId: 'chat-1', turnId: 'turn-1' },
+      onAccepted,
+      signal: controller.signal,
+    });
+    await accepted;
+    expect(onAccepted).toHaveBeenCalledExactlyOnceWith({ nativeSessionId: 'chat-1', turnId: 'turn-1' });
+    controller.abort(new Error('soft stop expired'));
+    await expect(pending).rejects.toMatchObject({ code: 'CLI_INTERRUPT_TIMEOUT' });
+    // Must exit promptly on abort instead of holding the interaction lock for CURSOR_INTERRUPT_TIMEOUT_MS (15 s).
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
 });

@@ -819,4 +819,47 @@ describe('an Agent backend from a plugin', () => {
     expect(driver.status(host, session as never, profile as never)).toEqual({ phase: 'offline' });
     unsubscribe();
   });
+
+  it('forwards AbortSignal to plugin interrupt and aborts screen/surfaceFrame reads inside interact', async () => {
+    const controller = new AbortController();
+    let seenSignal: AbortSignal | undefined;
+    let controlReadError: unknown;
+    const backend = {
+      id: 'sig-agent',
+      label: 'Signal Agent',
+      interrupt: async (host: AgentHost, _context: unknown, options?: { signal?: AbortSignal }) => {
+        seenSignal = options?.signal;
+        await host.terminals.interact('t-1', async control => {
+          controller.abort(new Error('soft-stop-aborted'));
+          try { await control.screen(); }
+          catch (error) { controlReadError = error; }
+        });
+        return { kind: 'interrupted' };
+      },
+    } as unknown as AgentBackend;
+    const driver = new PluginBackendDriver(backend, 'p.sig');
+    const session = { id: 's-1', projectId: 'p-1', kind: 'native', backendId: 'sig-agent', mode: 'agent', terminalId: 't-1' };
+    const profile = { id: 'prof-1', backendId: 'sig-agent', name: 'default', isDefault: true, config: {} };
+    const terminal = { id: 't-1', projectId: 'p-1', sessionId: 's-1', state: 'running', epoch: 1 };
+    const host = {
+      getSession: () => session,
+      getProject: () => ({ id: 'p-1', name: 'p', cwd: '/tmp' }),
+      updateSession: () => session,
+      findTerminal: (id: string) => (id === 't-1' ? terminal : undefined),
+      terminal: {
+        get: () => terminal,
+        withInteraction: async (_id: string, task: (control: unknown) => Promise<unknown>) => task({
+          screen: async () => 'busy',
+          keys: async () => undefined,
+          paste: async () => undefined,
+        }),
+      },
+      dataDir: '/tmp',
+    } as unknown as NativeBackendHost;
+
+    await driver.interrupt(host, session as never, profile as never, { signal: controller.signal });
+    expect(seenSignal).toBe(controller.signal);
+    expect(controlReadError).toBeInstanceOf(Error);
+    expect((controlReadError as Error).message).toBe('soft-stop-aborted');
+  });
 });

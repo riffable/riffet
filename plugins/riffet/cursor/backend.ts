@@ -832,6 +832,8 @@ export class CursorBackend implements AgentBackend {
     steering.rejectPending(sessionId, 'Current task is stopping');
     const outcome = await native.interrupt(port.getSession(sessionId), {
       onConfirmed: options?.onConfirmed,
+      ...(options?.onAccepted ? { onAccepted: options.onAccepted } : {}),
+      ...(options?.signal ? { signal: options.signal } : {}),
       ...(options?.clearPrompt !== undefined ? { clearPrompt: options.clearPrompt } : {}),
       ...(options?.expectedStop ? { expectedStop: options.expectedStop, beforeWrite: allowEnded => host.checkStopTarget(sessionId, allowEnded) } : {}),
     });

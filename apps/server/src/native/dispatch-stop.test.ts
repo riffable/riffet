@@ -77,7 +77,7 @@ describe('Targeted stop lifecycle and durable recovery', () => {
     } finally { await dispatcher.close(); store.close(); }
   });
 
-  it.each(['stable terminal lease', 'matching legacy turn id'])('stops the observed run using a %s when the structured turn is absent', async evidence => {
+  it.each(['same terminal instance', 'matching legacy turn id'])('stops the observed run using %s when the structured turn is absent, even after terminal epoch bumps', async evidence => {
     const { store, createSession, accept, workspace, makeRuntime } = setup();
     const session = createSession(), backend = new FakeNative(store);
     const run = accept(session.id, 'call', 'agent call');
@@ -89,22 +89,19 @@ describe('Targeted stop lifecycle and durable recovery', () => {
       expect(backend.interruptCalls).toBe(0);
 
       seedNativeRun(store, run.id, ['observed'], { nativeTurnId: 'call-turn' });
+      // Opening/closing the terminal drawer bumps epoch on the same terminal; a live browser owner still blocks,
+      // while releasing the drawer restores stop eligibility without requiring epoch equality.
       saveNativeTerminal(store, store.getSession(session.id), 'running', 9);
+      store.updateTerminal(delivered.native!.terminalId!, { ownerId: 'user' });
+      if (evidence === 'matching legacy turn id') backend.currentStatus = { phase: 'attention', activeTurnId: 'call-turn' };
       await expect(dispatcher.interruptRun(session.id, run.id)).rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
       expect(backend.interruptCalls).toBe(0);
+      store.updateTerminal(delivered.native!.terminalId!, { ownerId: undefined, epoch: 10 });
 
-      if (evidence === 'matching legacy turn id') {
-        backend.currentStatus = { phase: 'attention', activeTurnId: 'call-turn' };
-        store.updateTerminal(delivered.native!.terminalId!, { ownerId: 'user' });
-        await expect(dispatcher.interruptRun(session.id, run.id)).rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
-        store.updateTerminal(delivered.native!.terminalId!, { ownerId: undefined });
-      } else {
-        seedNativeRun(store, run.id, ['observed'], { terminalEpoch: 9 });
-      }
       await dispatcher.interruptRun(session.id, run.id);
       expect(store.getRun(run.id)).toMatchObject({ state: 'interrupted', native: { delivery: 'cancelled' } });
       expect(backend.interruptOptions).toEqual([
-        expect.objectContaining({ expectedStop: expect.objectContaining({ nativeSessionId: session.cursorSessionId, terminalId: delivered.native?.terminalId, terminalEpoch: 9 }) }),
+        expect.objectContaining({ expectedStop: expect.objectContaining({ nativeSessionId: session.cursorSessionId, terminalId: delivered.native?.terminalId, terminalEpoch: 10 }) }),
       ]);
       expect(backend.interruptOptions[0]?.expectedStop).not.toHaveProperty('turnId');
     } finally { await dispatcher.close(); store.close(); }
@@ -527,7 +524,7 @@ describe('Targeted stop lifecycle and durable recovery', () => {
     } finally { await send.close(); store.close(); }
   });
 
-  it.each(['bound', 'other-turn', 'epoch', 'timeout', 'unidentified-end'] as const)('stops only the originating Run after its receipt (%s)', async scenario => {
+  it.each(['bound', 'epoch-bumped', 'other-turn', 'replaced-terminal', 'timeout', 'unidentified-end'] as const)('stops only the originating Run after its receipt (%s)', async scenario => {
     const { store, createSession, accept, workspace, makeRuntime } = setup();
     const session = store.updateSession(createSession().id, { nativeSessionId: 'chat' });
     const run = accept(session.id, 'first-message', 'work');
@@ -549,14 +546,19 @@ describe('Targeted stop lifecycle and durable recovery', () => {
     try {
       const admitted = vi.fn();
       const result = send.interrupt(session.id, request, admitted);
+      const stops = scenario === 'bound' || scenario === 'epoch-bumped';
       const unconfirmed = scenario === 'timeout' || scenario === 'unidentified-end';
-      const checked = scenario === 'bound' ? expect(result).resolves.toMatchObject({ id: run.id, state: 'interrupted' })
+      const checked = stops ? expect(result).resolves.toMatchObject({ id: run.id, state: 'interrupted' })
         : expect(result).rejects.toMatchObject({ code: unconfirmed ? 'NATIVE_STOP_UNCONFIRMED' : 'NATIVE_STOP_TARGET_CHANGED' });
       expect(admitted).toHaveBeenCalledOnce();
       await until(() => backend.listeners.has(session.id), 'the Run observer');
       expect(backend.interruptCalls).toBe(0);
       if (scenario !== 'timeout') {
-        if (scenario === 'epoch') saveNativeTerminal(store, store.getSession(session.id), 'running', 13);
+        if (scenario === 'epoch-bumped') saveNativeTerminal(store, store.getSession(session.id), 'running', 13);
+        if (scenario === 'replaced-terminal') {
+          const replacement = store.updateSession(session.id, { terminalId: `replacement-${session.id}` });
+          saveNativeTerminal(store, replacement, 'running', 1);
+        }
         backend.emit(session.id, { type: 'status', status: {
           phase: 'busy', activeTurn: { nativeSessionId: 'chat', turnId: scenario === 'other-turn' ? 'unrelated' : 'own-turn' },
         } });
@@ -566,12 +568,13 @@ describe('Targeted stop lifecycle and durable recovery', () => {
         }] });
       }
       await checked;
-      expect(streamedStops(store, session.id)[0]?.state).toBe(scenario === 'bound' ? 'stopped' : unconfirmed ? 'unconfirmed' : 'rejected');
+      expect(streamedStops(store, session.id)[0]?.state).toBe(stops ? 'stopped' : unconfirmed ? 'unconfirmed' : 'rejected');
       const replay = vi.fn();
       await send.interrupt(session.id, request, replay);
       expect(replay).toHaveBeenCalledOnce();
-      expect(backend.interruptCalls).toBe(scenario === 'bound' || scenario === 'unidentified-end' ? 1 : 0);
+      expect(backend.interruptCalls).toBe(stops || scenario === 'unidentified-end' ? 1 : 0);
       if (scenario === 'bound') expect(backend.interruptOptions[0]?.expectedStop).toMatchObject({ turnId: 'own-turn', terminalEpoch: 12 });
+      if (scenario === 'epoch-bumped') expect(backend.interruptOptions[0]?.expectedStop).toMatchObject({ turnId: 'own-turn', terminalEpoch: 13 });
       if (scenario === 'unidentified-end') expect(store.getRun(run.id)).toMatchObject({ state: 'running', native: { stage: 'stop_unconfirmed' } });
     } finally { await send.close(); store.close(); }
   });
@@ -594,7 +597,7 @@ describe('Targeted stop lifecycle and durable recovery', () => {
     } finally { await send.close(); store.close(); }
   });
 
-  it.each([false, true])('rechecks a persisted Run stop after restart (new terminal epoch: %s)', async epochChanged => {
+  it.each(['same-terminal', 'epoch-bumped', 'replaced-terminal'] as const)('rechecks a persisted Run stop after restart (%s)', async mode => {
     const { store, createSession, accept, workspace, makeRuntime } = setup();
     const session = store.updateSession(createSession().id, { nativeSessionId: 'chat' });
     const run = accept(session.id, 'original', 'work');
@@ -610,12 +613,17 @@ describe('Targeted stop lifecycle and durable recovery', () => {
     backend.interruptOperation = async () => { backend.setStatus(session.id, { phase: 'idle' }); };
     backend.currentStatus = { phase: 'busy', activeTurn: { nativeSessionId: 'chat', turnId: 'own-turn' } };
     seedNativeRun(store, run.id, ['input_sent'], { nativeTurnId: 'own-turn', nativeMessageId: 'first-input', delivery: 'observed' }, { state: 'running' });
-    if (epochChanged) store.updateTerminal(store.getSession(session.id).terminalId!, { epoch: 13 });
+    if (mode === 'epoch-bumped') store.updateTerminal(store.getSession(session.id).terminalId!, { epoch: 13 });
+    if (mode === 'replaced-terminal') {
+      const replacement = store.updateSession(session.id, { terminalId: `replacement-${session.id}` });
+      saveNativeTerminal(store, replacement, 'running', 1);
+    }
+    const replaced = mode === 'replaced-terminal';
     const restarted = new NativeDispatcher(store, backend, makeRuntime(), workspace as never);
     try {
-      await until(() => streamedStops(store, session.id)[0]?.state === (epochChanged ? 'unconfirmed' : 'stopped'), 'the original Stop to settle after restart');
-      expect(backend.interruptCalls).toBe(epochChanged ? 0 : 1);
-      expect(store.getRun(run.id)).toMatchObject(epochChanged
+      await until(() => streamedStops(store, session.id)[0]?.state === (replaced ? 'unconfirmed' : 'stopped'), 'the original Stop to settle after restart');
+      expect(backend.interruptCalls).toBe(replaced ? 0 : 1);
+      expect(store.getRun(run.id)).toMatchObject(replaced
         ? { state: 'running', native: { stage: 'stop_unconfirmed' } } : { state: 'interrupted' });
     } finally { await restarted.close(); store.close(); }
   });
@@ -749,7 +757,7 @@ describe('Targeted stop lifecycle and durable recovery', () => {
     } finally { await dispatcher.close(); store.close(); }
   });
 
-  it('does not recover a pending stop against a replacement terminal epoch', async () => {
+  it('recovers a pending stop after an epoch bump on the same terminal, and rejects only a replacement terminal instance', async () => {
     const { store, createSession, workspace, makeRuntime } = setup();
     let session = createSession();
     session = store.updateSession(session.id, { terminalId: 'original-terminal' });
@@ -763,10 +771,16 @@ describe('Targeted stop lifecycle and durable recovery', () => {
       await expect(dispatcher.interrupt(session.id, stop)).rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
       await dispatcher.close();
       dispatcher = new NativeDispatcher(store, backend, makeRuntime(), workspace as never);
-      store.updateTerminal(terminal.id, { epoch: terminal.epoch + 1 });
+      // A different terminalId is a new CLI process and must reject recovery.
+      const replaced = store.updateSession(session.id, { terminalId: 'replacement-terminal' });
+      saveNativeTerminal(store, replaced, 'running', 1);
       backend.currentStatus = { phase: 'idle' };
       backend.events = [{ ...makeEvent(session.id, 1, 'run_cancelled', ''), nativeTurnId: stop.turnId, data: { nativeSessionId: stop.nativeSessionId } }];
       await expect(dispatcher.interrupt(session.id, stop)).rejects.toMatchObject({ code: 'NATIVE_STOP_TARGET_CHANGED' });
+      // Same terminalId with a bumped epoch (e.g., mux reattach or viewer claim/release) still recovers cleanly.
+      store.updateSession(session.id, { terminalId: terminal.id });
+      store.updateTerminal(terminal.id, { epoch: terminal.epoch + 5 });
+      await expect(dispatcher.interrupt(session.id, stop)).resolves.toBeUndefined();
       expect(backend.interruptCalls).toBe(1);
     } finally { await dispatcher.close(); store.close(); }
   });
@@ -901,6 +915,177 @@ describe('Targeted stop lifecycle and durable recovery', () => {
       vi.useRealTimers();
       journalGate.resolve();
       await send.close();
+      store.close();
+    }
+  });
+
+  it('escalates one-click stop to forced runtime retirement even after terminal epoch drifts during a long turn', async () => {
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const session = store.updateSession(createSession().id, { nativeSessionId: 'chat' });
+    const run = accept(session.id, 'long-turn', 'build android apk');
+    const delivered = seedDeliveredRun(store, session, run.id, 'observed', { epoch: 3 });
+    seedNativeRun(store, run.id, ['observed'], { nativeSessionId: 'chat', nativeTurnId: 'turn-1' });
+    // Simulate opening and closing the terminal drawer multiple times during the turn (epoch 3 -> 11).
+    store.updateTerminal(delivered.native!.terminalId!, { epoch: 11 });
+    const queued = accept(session.id, 'next-msg', 'continue');
+
+    const soft = deferred();
+    const backend = new FakeNative(store);
+    backend.currentStatus = { phase: 'busy', activeTurn: { nativeSessionId: 'chat', turnId: 'turn-1' } };
+    backend.argvInitialPrompt = false;
+    let sawAbort = false;
+    backend.interrupt = async (_session, options) => {
+      options?.signal?.addEventListener('abort', () => { sawAbort = true; });
+      await soft.promise;
+    };
+    const terminateRuntime = vi.fn(async () => {
+      backend.setStatus(session.id, { phase: 'idle' });
+    });
+    const dispatcher = new NativeDispatcher(store, Object.assign(backend, { terminateRuntime }), makeRuntime(), workspace as never);
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    try {
+      const stop = {
+        requestId: 'stop-after-drawer-drift',
+        nativeSessionId: 'chat',
+        turnId: 'turn-1',
+        terminalId: delivered.native!.terminalId!,
+        terminalEpoch: 11,
+      };
+      const pending = dispatcher.interrupt(session.id, stop, () => {});
+      void pending.catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(SERVER_BUDGET.nativeSoftStopMs + 50);
+      await expect(pending).resolves.toMatchObject({
+        id: run.id,
+        state: 'interrupted',
+        native: { diagnostic: { code: 'NATIVE_STOP_FORCED' } },
+      });
+      expect(sawAbort).toBe(true);
+      expect(terminateRuntime).toHaveBeenCalledOnce();
+      expect(streamedStops(store, session.id)).toMatchObject([{ requestId: stop.requestId, state: 'stopped' }]);
+      expect(dispatcher.blockage(store.getSession(session.id), backend.currentStatus)).toBeNull();
+
+      soft.resolve();
+      vi.useRealTimers();
+      await until(() => backend.writes.some(write => write.text === 'continue'), 'queued follow-up to dispatch after forced stop');
+      expect(store.getRun(queued.id).native?.delivery).not.toBe('queued');
+    } finally {
+      soft.resolve();
+      vi.useRealTimers();
+      await dispatcher.close();
+      store.close();
+    }
+  });
+
+  it('credits a mid-stop event-loop stall below AwakeClock suspend gap so soft stop is not killed prematurely', async () => {
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const session = store.updateSession(createSession().id, { nativeSessionId: 'chat' });
+    const run = accept(session.id, 'stalled-stop', 'work');
+    const delivered = seedDeliveredRun(store, session, run.id, 'observed', { epoch: 4 });
+    seedNativeRun(store, run.id, ['observed'], { nativeSessionId: 'chat', nativeTurnId: 'turn-1' });
+
+    const soft = deferred();
+    const backend = new FakeNative(store);
+    backend.currentStatus = { phase: 'busy', activeTurn: { nativeSessionId: 'chat', turnId: 'turn-1' } };
+    backend.interrupt = async (_session, options) => {
+      await soft.promise;
+      if (!options?.signal?.aborted) {
+        backend.setStatus(session.id, { phase: 'idle' });
+      }
+    };
+    const terminateRuntime = vi.fn(async () => undefined);
+    // Simulate a 5.4 s main-thread stall on the first soft-stop timer tick: AwakeClock (6 s gap threshold)
+    // does not subtract it, so Date.now jumps +5.4 s on the first callback.
+    let virtualNow = 1_000_000;
+    const realDateNow = Date.now;
+    const dateSpy = vi.spyOn(Date, 'now').mockImplementation(() => virtualNow);
+    const originalSetTimeout = globalThis.setTimeout;
+    const stalled = deferred();
+    let firstTickStalled = false;
+    const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((cb: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+      return originalSetTimeout(() => {
+        if (!firstTickStalled && delay === 1_000) {
+          firstTickStalled = true;
+          virtualNow += 6_400; // 1 s scheduled + 5.4 s main-thread stall
+          cb(...args);
+          stalled.resolve();
+          return;
+        }
+        virtualNow += Math.max(0, delay ?? 0);
+        cb(...args);
+      }, 1);
+    }) as typeof setTimeout);
+    const dispatcher = new NativeDispatcher(store, Object.assign(backend, { terminateRuntime }), makeRuntime(), workspace as never);
+    try {
+      const stop = {
+        requestId: 'stop-with-stall',
+        nativeSessionId: 'chat',
+        turnId: 'turn-1',
+        terminalId: delivered.native!.terminalId!,
+        terminalEpoch: 4,
+      };
+      const pending = dispatcher.interrupt(session.id, stop, () => {});
+      await stalled.promise;
+      // Still inside soft-stop budget after crediting the stall — must NOT have escalated yet.
+      expect(terminateRuntime).not.toHaveBeenCalled();
+      soft.resolve();
+      await expect(pending).resolves.toMatchObject({ id: run.id, state: 'interrupted' });
+      expect(terminateRuntime).not.toHaveBeenCalled();
+      expect(store.getRun(run.id).native?.diagnostic?.code).not.toBe('NATIVE_STOP_FORCED');
+    } finally {
+      soft.resolve();
+      stalled.resolve();
+      setTimeoutSpy.mockRestore();
+      dateSpy.mockRestore();
+      expect(Date.now).toBe(realDateNow);
+      await dispatcher.close();
+      store.close();
+    }
+  });
+
+  it('gives a non-retirable plain streamed stop the full driver confirmation budget instead of aborting at 5 s', async () => {
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const session = store.updateSession(createSession().id, { nativeSessionId: 'chat' });
+    // Slash commands are excluded from forced runtime retirement (`mayRelease = false`).
+    const run = accept(session.id, 'slash-cmd', '/summarize');
+    const delivered = seedDeliveredRun(store, session, run.id, 'observed', { epoch: 2 });
+    seedNativeRun(store, run.id, ['observed'], { nativeSessionId: 'chat', nativeTurnId: 'turn-slash', slashCommand: true });
+
+    const soft = deferred();
+    const backend = new FakeNative(store);
+    backend.currentStatus = { phase: 'busy', activeTurn: { nativeSessionId: 'chat', turnId: 'turn-slash' } };
+    let aborted = false;
+    backend.interrupt = async (_session, options) => {
+      options?.signal?.addEventListener('abort', () => { aborted = true; });
+      await soft.promise;
+      if (!options?.signal?.aborted) {
+        backend.setStatus(session.id, { phase: 'idle' });
+      }
+    };
+    const terminateRuntime = vi.fn(async () => undefined);
+    const dispatcher = new NativeDispatcher(store, Object.assign(backend, { terminateRuntime }), makeRuntime(), workspace as never);
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    try {
+      const stop = {
+        requestId: 'stop-slash',
+        nativeSessionId: 'chat',
+        turnId: 'turn-slash',
+        terminalId: delivered.native!.terminalId!,
+        terminalEpoch: 2,
+      };
+      const pending = dispatcher.interrupt(session.id, stop, () => {});
+      void pending.catch(() => undefined);
+      // Past 5 s (`nativeSoftStopMs`), soft-stop must still be alive up to `nativeStopDriverConfirmMs` (15 s).
+      await vi.advanceTimersByTimeAsync(SERVER_BUDGET.nativeSoftStopMs + 2_000);
+      expect(aborted).toBe(false);
+      expect(terminateRuntime).not.toHaveBeenCalled();
+      soft.resolve();
+      await vi.advanceTimersByTimeAsync(100);
+      await expect(pending).resolves.toMatchObject({ id: run.id, state: 'interrupted' });
+      expect(terminateRuntime).not.toHaveBeenCalled();
+    } finally {
+      soft.resolve();
+      vi.useRealTimers();
+      await dispatcher.close();
       store.close();
     }
   });

@@ -177,8 +177,7 @@ export class ClaudeStops {
     const expected = options.expectedStop;
     const terminal = terminalId ? await this.deps.host.terminal.get(terminalId).catch(() => undefined) : undefined;
     if (expected && ((current.nativeSessionId ?? '') !== expected.nativeSessionId
-      || (expected.terminalId !== undefined && expected.terminalId !== current.terminalId)
-      || (expected.terminalEpoch !== undefined && expected.terminalEpoch !== terminal?.epoch))) {
+      || (expected.terminalId !== undefined && expected.terminalId !== current.terminalId))) {
       throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The original Claude task changed; no further stop keys were sent', 409);
     }
     let ended = knownTurn ? this.recordedEnd(knownTurn, false) : undefined;
@@ -201,7 +200,7 @@ export class ClaudeStops {
     for (const send of unsettled()) send.stopRequested = true;
     const latest = activeTurnOf(this.deps.state().mainTurn);
     ended = knownTurn ? this.recordedEnd(knownTurn, false, !latest && terminal.state === 'running' && !this.deps.terminalExited()) : undefined;
-    if (latest && !ended) return this.stopMainTurn(terminalId, expectedStop, options.onConfirmed, options.signal);
+    if (latest && !ended) return this.stopMainTurn(terminalId, expectedStop, options.onConfirmed, options.signal, options.onAccepted);
     if (expectedStop) await this.assertExpectedStop(expectedStop, terminalId, true);
     if (ended) {
       if (latest && latest.promptId !== knownTurn && this.deps.journalTurn()?.turnId !== knownTurn) {
@@ -214,7 +213,7 @@ export class ClaudeStops {
       return { kind: 'interrupted' };
     }
     const ready = await this.stopIdleScreen(terminalId);
-    if (activeTurnOf(this.deps.state().mainTurn)) return this.stopMainTurn(terminalId, expectedStop, options.onConfirmed, options.signal);
+    if (activeTurnOf(this.deps.state().mainTurn)) return this.stopMainTurn(terminalId, expectedStop, options.onConfirmed, options.signal, options.onAccepted);
     if (!ready || expectedStop?.turnId || this.deps.status().phase === 'busy') {
       throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code has no verified turn to stop', 409);
     }
@@ -247,13 +246,18 @@ export class ClaudeStops {
       || terminal.projectId !== current.projectId || current.terminalId !== terminalId || this.deps.terminalId() !== terminalId
       || current.nativeSessionId !== stop.nativeSessionId || this.deps.nativeSessionId !== stop.nativeSessionId
       || (stop.terminalId !== undefined && stop.terminalId !== terminalId)
-      || (stop.terminalEpoch !== undefined && stop.terminalEpoch !== terminal.epoch)
       || (turnId !== stop.turnId && !(allowEnded && !turn))) {
       throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The original Claude task changed; no further stop keys were sent', 409);
     }
   }
 
-  private async stopMainTurn(terminalId: string, expectedStop?: NativeStopRequest, onConfirmed?: NativeInterruptOptions['onConfirmed'], signal?: AbortSignal): Promise<NativeInterruptOutcome> {
+  private async stopMainTurn(
+    terminalId: string,
+    expectedStop?: NativeStopRequest,
+    onConfirmed?: NativeInterruptOptions['onConfirmed'],
+    signal?: AbortSignal,
+    onAccepted?: NativeInterruptOptions['onAccepted'],
+  ): Promise<NativeInterruptOutcome> {
     const hookTurn = this.deps.hookTurn();
     const cursor = this.deps.journalTurn();
     const cursorTurn = !hookTurn?.promptId || cursor?.promptId === hookTurn.promptId || cursor?.turnId === hookTurn.promptId ? cursor : undefined;
@@ -268,7 +272,7 @@ export class ClaudeStops {
       turnId: this.deps.nativeTurn()?.turnId,
     };
     const hasOutput = () => this.deps.outputPromptId() === promptId || this.deps.transcript.hasTurnOutput(turnId);
-    const stopKeyTarget = JSON.stringify([terminal.id, terminal.epoch, started, turnId]);
+    const stopKeyTarget = JSON.stringify([terminal.id, started, turnId]);
     // An open cursor carried across attachment has no live hook for this process. Only such a target
     // can be dropped while already at a verified idle prompt and without any execution evidence.
     let alreadyIdle = !!cursorTurn && !hookTurn && !hasOutput() && await this.stopIdleScreen(terminalId);
@@ -291,6 +295,7 @@ export class ClaudeStops {
         pressed = true;
         this.mainStopKey = stopKeyTarget;
         pressedAt = Date.now();
+        onAccepted?.({ nativeSessionId: this.deps.nativeSessionId, turnId: target?.turnId ?? turnId });
         this.deps.interactions.cancelPending('Claude was interrupted before the web interaction completed.', 'deny', true);
         this.deps.steering.reject('Claude was interrupted before receiving further guidance.');
       };

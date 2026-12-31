@@ -80,6 +80,12 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
   const deadline = Date.now() + CURSOR_INTERRUPT_TIMEOUT_MS;
   let sentInterrupt = false, dismissed = false, idleSamples = 0;
   const confirmTurn = () => confirm(sentInterrupt || dismissed ? 'interrupted' : 'already_ended');
+  let acceptedNotified = false;
+  const notifyAccepted = () => {
+    if (acceptedNotified || !nativeSessionId || !turnId) return;
+    acceptedNotified = true;
+    options.onAccepted?.({ nativeSessionId, turnId });
+  };
   let presses = 0, pressedAt = 0, feedbackSent = false;
   let idleOpenSince: number | undefined;
   let lastWriteReceipt: TerminalWriteReceipt | undefined;
@@ -87,6 +93,7 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
   type ProbeResult = { readonly outcome: AgentInterruptOutcome } | { readonly error: unknown };
 
   for (;;) {
+    if (options.signal?.aborted) break;
     const initial = await port.terminals.get(id);
     if (initial.state === 'exited') return confirmTurn();
     const remaining = deadline - Date.now();
@@ -108,6 +115,7 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
 
         const result = await waitFor<ProbeResult>(async () => {
           try {
+            if (options.signal?.aborted) return false;
             // The final probe after the deadline may confirm idle, and never presses another key.
             const overdue = Date.now() >= deadline;
             let sample = await readSample();
@@ -160,6 +168,7 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
                 presses += 1;
                 pressedAt = Date.now();
                 await sendKey('C-c', sample?.frame);
+                notifyAccepted();
               } else if (surface?.feedback && parsed?.phase === 'attention') {
                 // Esc on an approval opens the CLI's feedback box, and a second Esc backs out into
                 // the approval again. Enter with nothing typed skips the command and frees the CLI.
@@ -169,6 +178,7 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
                   feedbackSent = true;
                   dismissed = true;
                   await sendKey('Enter', sample?.frame);
+                  notifyAccepted();
                 }
               } else if (surface && parsed?.phase === 'attention' && !dismissed
                 && (surface.reading.keyboard === 'dialog' || surface.reading.reason === 'missing_composer')
@@ -177,6 +187,7 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
                 if (!sentInterrupt) rememberTurn(port.getSession(session.id));
                 dismissed = true;
                 await sendKey('Escape', sample?.frame);
+                notifyAccepted();
               }
             } else {
               idleSamples = 0;
@@ -186,7 +197,7 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
           } catch (error) {
             return { error };
           }
-        }, { timeoutMs: remaining, intervalMs: CURSOR_INTERRUPT_POLL_MS, wake });
+        }, { timeoutMs: remaining, intervalMs: CURSOR_INTERRUPT_POLL_MS, wake, ...(options.signal ? { signal: options.signal } : {}) });
 
         if (result && 'error' in result) throw result.error;
         if (result) return result.outcome;
@@ -195,6 +206,7 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
     } catch (error) {
       // A target guard refusal remains authoritative even if a replacement process exited.
       if (error instanceof AppError && error.code === 'NATIVE_STOP_TARGET_CHANGED') throw error;
+      if (options.signal?.aborted) break;
       // A browser claim/release can change the epoch. Preserve the stop target on re-entry.
       const latest = await port.terminals.get(id).catch(() => undefined);
       if (latest?.id === id && latest.state === 'exited') return confirmTurn();
@@ -214,6 +226,7 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
         timeoutMs: CURSOR_INTERRUPT_RETRY_BACKOFF_MS,
         intervalMs: CURSOR_INTERRUPT_RETRY_BACKOFF_MS,
         wake: retryWake ? notify => retryWake(() => { wakeChanged = true; notify(); }) : undefined,
+        ...(options.signal ? { signal: options.signal } : {}),
         maxStallAllowanceMs: 0,
       });
       if (exited === true) return confirmTurn();

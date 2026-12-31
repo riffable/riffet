@@ -4,7 +4,7 @@ import type { Store } from '../store.js';
 import type { NativeBackendTraits, NativeInterruptOutcome } from '../backends/types.js';
 import { AppError, runFailure, sessionInTerminal } from '../errors.js';
 import { redactSensitiveText } from '../settings/config-documents.js';
-import { assertStopBinding, needsStopJournal, saveStopReceipt, type StopReceipt } from './stop-receipt.js';
+import { assertStopBinding, needsStopJournal, runMatchesStopRuntime, saveStopReceipt, type StopReceipt } from './stop-receipt.js';
 import { isSlashCommand, matchingTerminal, outcomeRevision, turnChain, turnKey, turnOutcomeScope } from './actor-observations.js';
 import type { ActorControlDeps } from './actor-interrupt.js';
 import { turnEndEvidence } from './lane.js';
@@ -107,9 +107,9 @@ export function assertRunStopTarget(store: Store, sessionId: string, runId: stri
     if (foregroundActive && terminalAvailable) return;
   }
   // Some terminal drivers report phase but do not expose an active provider turn. The target must
-  // be the sole delivered foreground run, with the terminal lease unchanged since delivery.
+  // be the sole delivered foreground run on the same terminal instance.
   const foreground = store.listActiveRuns(sessionId).filter(other => foregroundInput(other));
-  if (foregroundActive && terminalAvailable && terminal.epoch === native.terminalEpoch
+  if (foregroundActive && terminalAvailable
     && observedRun(run, 'native/actor-interrupt-execution.assertRunStopTarget.observed') && native.nativeTurnId
     && foreground.length === 1 && foreground[0]?.id === runId) return;
   throw new AppError('NATIVE_STOP_UNCONFIRMED', 'The running task could not be identified; check the original task status', 409);
@@ -126,19 +126,14 @@ export function runStopUnconfirmed(): AppError {
 /** The dispatcher can stop an unidentified foreground only while the original runtime still owns it. */
 export function ownedStopTarget(deps: ActorControlDeps, sessionId: string, stop: NativeStopRequest, runId?: string, confirmedBeforeSoftStop = false): boolean {
   if (!deps.native.terminateRuntime) return false;
-  const stoppedTerminal = stop.terminalId ? deps.store.findTerminal(stop.terminalId) : undefined;
-  // Terminal exit revokes the lease. Its id must still match, but the newly published epoch is
-  // not a new owner. An App Server can remain running after its TUI exits.
-  assertStopBinding(deps.store, sessionId, stoppedTerminal?.state === 'exited' ? { ...stop, terminalEpoch: undefined } : stop);
+  assertStopBinding(deps.store, sessionId, stop);
   const targets = stopTargets(deps.store, sessionId, stop, runId);
   const foreground = [...targets.keys()].map(id => deps.store.getRun(id)).filter(run => !steerRun(run, 'native/actor-interrupt-execution.ownedStopTarget.foreground'));
   if (foreground.length !== 1 || !foreground[0].native || isSlashCommand(foreground[0].native)) return false;
   const [run] = foreground;
   if (run.native?.timings?.dispatchAt === undefined && !run.native?.nativeMessageId) return false;
   const session = deps.store.getSession(sessionId);
-  const terminal = matchingTerminal(deps.store, run);
-  if (session.terminalId && (!terminal || terminal.state !== 'exited' && terminal.epoch !== run.native?.terminalEpoch)) return false;
-  if (!terminal && (!run.native?.nativeSessionId || run.native.nativeSessionId !== session.nativeSessionId)) return false;
+  if (!runMatchesStopRuntime(deps.store, session, run)) return false;
   const soleForeground = [...stopTargets(deps.store, sessionId).keys()]
     .filter(id => !steerRun(deps.store.getRun(id), 'native/actor-interrupt-execution.ownedStopTarget.sole')).length === 1;
   const status = deps.native.status(sessionId);
@@ -446,7 +441,8 @@ export async function performInterrupt(
   };
   const controller = new AbortController();
   const runtimeStartedAt = now();
-  const runtimeElapsed = () => deps.clock?.elapsedSince(runtimeStartedAt) ?? now() - runtimeStartedAt;
+  let stallAllowance = 0;
+  const runtimeElapsed = () => Math.max(0, (deps.clock?.elapsedSince(runtimeStartedAt) ?? now() - runtimeStartedAt) - stallAllowance);
   let stopAccepted = false;
   const bounded = mayRelease || plainStreamedStop;
   const JOURNAL_TIMEOUT = Symbol('journalTimeout');
@@ -557,13 +553,34 @@ export async function performInterrupt(
   try {
     outcome = !bounded ? await softStop() : await Promise.race([confirmSoftStop(), new Promise<never>((_, reject) => {
       const startedAt = now();
-      const check = () => {
-        const elapsed = deps.clock?.elapsedSince(startedAt) ?? now() - startedAt;
-        const remaining = (stopAccepted ? SERVER_BUDGET.nativeSoftStopAcceptedMs : SERVER_BUDGET.nativeSoftStopMs) - elapsed;
-        if (remaining <= 0) reject(new AppError('NATIVE_STOP_UNCONFIRMED', 'The CLI did not confirm the stop in time', 409));
-        else timeout = setTimeout(check, remaining);
+      // When forced retirement is unavailable (`!mayRelease`), give the driver its full confirmation
+      // ceiling instead of cutting soft-stop off at 5 s without an escalation path.
+      const budgetMs = () => !mayRelease
+        ? Math.max(SERVER_BUDGET.nativeStopDriverConfirmMs, stopAccepted ? SERVER_BUDGET.nativeSoftStopAcceptedMs : SERVER_BUDGET.nativeSoftStopMs)
+        : stopAccepted ? SERVER_BUDGET.nativeSoftStopAcceptedMs : SERVER_BUDGET.nativeSoftStopMs;
+      const maxStallAllowance = SERVER_BUDGET.nativeSoftStopMs;
+      let armedAt = startedAt;
+      let scheduledDelay = 0;
+      const arm = (delay: number) => {
+        armedAt = now();
+        scheduledDelay = Math.max(1, Math.min(1_000, delay));
+        timeout = setTimeout(check, scheduledDelay);
       };
-      timeout = setTimeout(check, SERVER_BUDGET.nativeSoftStopMs);
+      const check = () => {
+        const currentAt = now();
+        // Credit event-loop stalls below AwakeClock's suspend gap so a single main-thread block
+        // cannot consume the entire soft-stop window before the driver gets a tick to respond.
+        const awakeStep = deps.clock?.elapsedSince(armedAt, currentAt) ?? (currentAt - armedAt);
+        const untrackedLate = awakeStep - scheduledDelay;
+        if (untrackedLate > 250 && stallAllowance < maxStallAllowance) {
+          stallAllowance += Math.min(untrackedLate, maxStallAllowance - stallAllowance);
+        }
+        const elapsed = (deps.clock?.elapsedSince(startedAt, currentAt) ?? (currentAt - startedAt)) - stallAllowance;
+        const remaining = budgetMs() - elapsed;
+        if (remaining <= 0) reject(new AppError('NATIVE_STOP_UNCONFIRMED', 'The CLI did not confirm the stop in time', 409));
+        else arm(remaining);
+      };
+      arm(budgetMs());
     })]);
     if (outcome) outcome = stopEvidence(outcome);
   } catch (error) {

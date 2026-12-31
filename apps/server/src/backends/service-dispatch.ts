@@ -120,9 +120,9 @@ export async function releaseToTerminal(deps: DispatchDeps, session: Session): P
 }
 
 /**
- * The stop the caller saw, checked again at the write. An absent `terminalEpoch` is not a mismatch:
- * the lease is only compared when the stop captured one. The run's older dispatch-time epoch is not
- * this check — that comparison belongs nowhere in target matching.
+ * The stop the caller saw, checked again at the write. `terminalId` identifies the CLI process
+ * instance; `terminalEpoch` is only a PTY write lease (bumped by drawer open/close or mux
+ * reattach) and belongs nowhere in target matching.
  */
 export function stopTargetGuard(deps: DispatchDeps, sessionId: string, driver: NativeBackendDriver, profile: NativeBackendProfileConfig, expected: NativeStopRequest, checkTarget?: NativeInterruptOptions['checkTarget']): (allowEnded?: boolean) => void {
   return (allowEnded = false) => {
@@ -131,8 +131,7 @@ export function stopTargetGuard(deps: DispatchDeps, sessionId: string, driver: N
     if ((current.nativeSessionId ?? '') !== expected.nativeSessionId
       || status.activeTurn?.turnId !== expected.turnId && !(allowEnded && !status.activeTurn)
       || status.activeTurn !== undefined && status.activeTurn.nativeSessionId !== expected.nativeSessionId
-      || expected.terminalId !== undefined && current.terminalId !== expected.terminalId
-      || expected.terminalEpoch !== undefined && (!current.terminalId || deps.store.getTerminal(current.terminalId).epoch !== expected.terminalEpoch)) {
+      || expected.terminalId !== undefined && current.terminalId !== expected.terminalId) {
       throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The original task changed before stopping', 409);
     }
     checkTarget?.(status, allowEnded);

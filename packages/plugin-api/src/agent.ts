@@ -273,6 +273,8 @@ export interface AgentStopOptions {
   onConfirmed?: (outcome: AgentInterruptOutcome) => void;
   /** The CLI protocol accepted cancellation of this exact turn; this is not an end. */
   onAccepted?: (target: { nativeSessionId: string; turnId: string }) => void;
+  /** Aborted when the host's soft-stop window expires and escalates to runtime shutdown. */
+  signal?: AbortSignal;
 }
 
 export interface AgentConfigurePatch { model?: string; mode?: string; approval?: string }

@@ -469,12 +469,13 @@ export class PluginBackendDriver implements NativeBackendDriver {
   async interrupt(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options?: Parameters<NativeBackendDriver['interrupt']>[3]): Promise<NativeInterruptOutcome | void> {
     if (!this.backend.interrupt) throw new AppError('NATIVE_STOP_UNSUPPORTED', `${this.label} cannot stop a running turn from here`, 409);
     return this.writeGuard.run({ sessionId: session.id, check: options?.beforeWrite, signal: options?.signal }, async () => {
-      const { onConfirmed, onAccepted } = options ?? {};
+      const { onConfirmed, onAccepted, signal } = options ?? {};
       const outcome = await this.backend.interrupt!(this.hostFor(host), this.context(host, session, profile), {
         ...(options?.clearPrompt !== undefined ? { clearPrompt: options.clearPrompt } : {}),
         ...(options?.expectedStop ? { expectedStop: options.expectedStop } : {}),
         ...(onConfirmed ? { onConfirmed: (confirmed: AgentInterruptOutcome) => onConfirmed(interruptOutcome(confirmed)) } : {}),
         ...(onAccepted ? { onAccepted } : {}),
+        ...(signal ? { signal } : {}),
       });
       if (outcome !== undefined) return interruptOutcome(outcome);
     });
@@ -932,6 +933,7 @@ export class PluginBackendDriver implements NativeBackendDriver {
           const terminal = ownTerminal(terminalId);
           const guard = this.writeGuard.getStore();
           const signal = guard?.signal;
+          signal?.throwIfAborted();
           // Reset is an edit before the message fence. A Stop during preparation cancels it too.
           const runId = guard?.sessionId === terminal.sessionId ? guard?.replaceRunId : undefined;
           const beforeWrite = runId && this.fences.has(runId) ? () => {
@@ -947,12 +949,12 @@ export class PluginBackendDriver implements NativeBackendDriver {
             const writePaste = control.writePaste?.bind(control);
             if (!capture && !signal) return task(control);
             return task({
-              screen: control.screen.bind(control),
+              screen: (...args) => { signal?.throwIfAborted(); return control.screen(...args); },
               keys: (...args) => { signal?.throwIfAborted(); return control.keys(...args); },
               paste: (...args) => { signal?.throwIfAborted(); return control.paste(...args); },
               ...(writeKeys ? { writeKeys: (keys, keyOptions) => { signal?.throwIfAborted(); return writeKeys(keys, keyOptions); } } : {}),
               ...(writePaste ? { writePaste: (text, submit, pasteOptions) => { signal?.throwIfAborted(); return writePaste(text, submit, pasteOptions); } } : {}),
-              ...(capture ? { surfaceFrame: frameOptions => readOwnSurface(terminalId, () => capture(frameOptions)) } : {}),
+              ...(capture ? { surfaceFrame: frameOptions => { signal?.throwIfAborted(); return readOwnSurface(terminalId, () => capture(frameOptions)); } } : {}),
             });
           }, { ...options, beforeWrite });
         },

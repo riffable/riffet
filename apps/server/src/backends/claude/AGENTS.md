@@ -23,7 +23,7 @@ Claude Code。Journal 管转写，Hook 管请求，画面管按键、忙闲与�
 - 转写只追加：游标为字节偏移+文件身份，`transcript-source.ts#ClaudeTranscriptSource` 按 `uuid`+分段命名实体（G2/G7/G8）。
 - 流式草稿（`live/drafts.ts#plan`）仅作占位、宁缺勿重，重启不为已开回合起草；仅 `failed` 回合按原 id 转正，转写补出同段时收回。
 - 早于 prompt 到达的 `PreCompact` 按 `prompt_id` 压住并入同回合；新启 CLI 经 `ready-gate.ts#ReadyGate` 在 `SessionStart` 后见输入框才就绪。
-- `stops.ts#stopMainTurn` 发 Esc 前复核目标、键盘归属与 epoch；等待期保留 Journal 自然结局，具名确认先记回执；找不到停键时 `stops.ts#interrupt` 返未确认。
+- `stops.ts#stopMainTurn` 发 Esc 前复核目标、键盘归属与 `terminalId`（不校验 `epoch`）并报 `onAccepted`；等期留 Journal 自然结局，具名确认先记回执，无停键返未确认。
 - 30 s 内连退两次下次去 `--resume`（`launch-guard.ts#QUICK_EXIT_LIMIT`，持久化）；`index.ts#ClaudeBackendAdapter` 先登记运行时再 `setNativeSessionId`，失败且终端未换则撤回；`binding.ts#refreshTerminalStatus` 用 `launches` 丢弃旧终端晚到检查。
 - 仅 `runtime.ts#ClaudeSessionRuntime` 写 `state`/调 `setStatus`/`dispatchSignal`，子组只拿 `…Deps`；`index.test.ts` 与 `recording.ts` 依赖运行时转发成员与 `screenConvergenceSupported`，不可删或搬走。
 - `hook-routes.ts#handleHook` 固定前置，且 `matchesTurn` 须在分发前取值（防 `noteToolHook` 自开回合误领引导）。

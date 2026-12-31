@@ -42,7 +42,7 @@ verify:
 - 未确认投递留有粘贴回执，或输入阶段的错误指向终端时，给同一会话的原终端保留查看入口。仅凭写入阶段无法断言草稿仍在。
 
 - `listed: false` 未置顶插件会话仅在 `visibleSessionsForClient` 过滤；客户端能力取 `CLIENT_FEATURES_HEADER` 或 GET 流 `?features=`（`client-features.ts#registerSessionVisibilityHook`）。
-- Web 停止走 `delivery=stream`：先落 `requestId` 回执再发 `control.stops`；写入栅栏前可撤回，epoch 或目标变动作废；替换消息须停止确认后放行，原子 `replaceTurn` 未见新回执与新 `nativeTurnId` 必抛 `NATIVE_STOP_UNCONFIRMED`。
+- Web 停止走 `delivery=stream`：先落 `requestId` 回执再发 `control.stops`；写入前可撤回，仅换 `terminalId` 或目标变动作废（`stop-receipt.ts#runMatchesStopRuntime` 不看 `epoch`）；替换须停后放行，`replaceTurn` 无新回执与 `nativeTurnId` 抛 `NATIVE_STOP_UNCONFIRMED`。
 - 主会话无参 `/new` 空话题可由驱动在启 CLI 前提交栅栏并直结；启动设置/登录/信任提示报 `phase: attention` + `requiredAction`，就绪后恢复。
 - 无命令 ID 回执经 `packages/contracts/src/prompt-match.ts#samePromptText` 匹配（仅 `U+FFFD` 处允许差异）；调度验证用 `dispatch.test.ts` 与 `dispatch.property.test.ts`（`RIFFET_PROPERTY_RUNS=5000`），录屏在 `apps/server/src/backends/claude/fixtures/screens/`。
 - 回收共用单次进程快照与 `agent-processes.ts#memoryPressure`（快照不全跳内存回收、持锁后 epoch 变保留）；`agent-processes.ts#agentMemoryBreakdown` 计入 `daemonPid`，`reclaim.ts#AgentReclaimer` 巡检 `riffet-mux` RSS 与 `buildHash` 漂移，超 `muxRssCriticalBytes` 且空闲可恢复时锁内立即回收。

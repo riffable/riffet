@@ -2156,6 +2156,14 @@ cli.on('exit', (code, signal) => process.exit(signal ? 1 : code));
           await ctx.mockHub.gates.waitUntilReached(gate, ctx.timeoutMs);
           await until(() => store.getRun(run.id).native?.delivery === 'observed',
             { timeoutMs: ctx.timeoutMs, describe: () => 'the gated turn to bind before suspending the CLI' });
+          // Simulate opening and closing the terminal drawer during a running turn (bumping terminal.epoch):
+          // one-click stop and forced retirement must still recognize and release the same CLI process.
+          const boundTerminalId = store.getSession(session.id).terminalId;
+          if (boundTerminalId) {
+            const lease = await terminal.claim(boundTerminalId, 'tck-stop-drawer');
+            await terminal.release(boundTerminalId, 'tck-stop-drawer', lease.epoch);
+            record('drawer-epoch-bumped', { terminalId: boundTerminalId, epoch: store.findTerminal(boundTerminalId)?.epoch });
+          }
           target = await findCliSignalTarget(ctx, session.id, previous);
           if (!target || Math.abs(target) <= 1 || Math.abs(target) === process.pid) throw new Error('No unique session-owned CLI signal target');
           if (target > 0 && !store.getSession(session.id).terminalId) {
