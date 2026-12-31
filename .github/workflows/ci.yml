@@ -91,7 +91,7 @@ jobs:
           distribution: zulu
           # The build runs on JDK 21 (see apps/mobile/gradle/libs.versions.toml); application output remains JVM 17.
           java-version: 21
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
       # ProseJniParityTest loads <repoRoot>/bin/prose/libriffet_prose.so; bin/ is gitignored and
       # the clean runner has none. --jni builds only the host JNI cdylib (plus the N-API addon);
       # it does not need the wasm32 target.
