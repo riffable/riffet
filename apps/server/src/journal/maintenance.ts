@@ -11,6 +11,7 @@ export interface JournalMaintenanceDeps {
   sql(text: string): StatementSync;
   tx<T>(fn: () => T): T;
   whenSettled(fn: (committed: boolean) => void): void;
+  invalidateHead?(sessionId: string): void;
   isBlobGcHeld(): boolean;
   getBlob(hash: string): Buffer | undefined;
   storePreparedBlob(prepared: PreparedBlob, stamp?: string): void;
@@ -156,12 +157,16 @@ export function compactJournalSuperseded(deps: JournalMaintenanceDeps, options: 
         deps.tx(() => {
           for (const row of eligible) stripped += Number(stripOlder.run(head.session_id, row.native_id, row.rev).changes);
           advance.run(cursor, head.session_id, cursor);
+          deps.invalidateHead?.(head.session_id);
         });
       }
       if (blockedAt !== undefined || batch.length < COMPACT_BATCH || stripped >= maxUpdates) break;
     }
     if (blockedAt === undefined && stripped < maxUpdates && head.last_seq > cursor) {
-      deps.tx(() => { advance.run(head.last_seq, head.session_id, head.last_seq); });
+      deps.tx(() => {
+        advance.run(head.last_seq, head.session_id, head.last_seq);
+        deps.invalidateHead?.(head.session_id);
+      });
     }
   }
   return stripped;

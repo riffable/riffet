@@ -42,6 +42,9 @@ interface Followed {
 
 const LINGER_MS = 5 * 60_000;
 const RETRY_MS = [2_000, 10_000, 60_000] as const;
+const HISTORY_CHANGED_RETRY_MS = [100, 500, 2_000, 10_000] as const;
+const isHistoryChangedError = (error: unknown): boolean =>
+  typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'NATIVE_HISTORY_CHANGED';
 
 export class TranscriptIngest {
   /** One writer per session for the life of the process: its ledgers hold the lanes' live activities. */
@@ -262,7 +265,8 @@ export class TranscriptIngest {
     if (entry.retry) { clearTimeout(entry.retry); entry.retry = undefined; }
     const failed = (error: unknown) => {
       entry.failure = error;
-      const delay = RETRY_MS[Math.min(entry.failures, RETRY_MS.length - 1)]!;
+      const schedule = isHistoryChangedError(error) ? HISTORY_CHANGED_RETRY_MS : RETRY_MS;
+      const delay = schedule[Math.min(entry.failures, schedule.length - 1)]!;
       entry.failures += 1;
       if (!entry.abort.signal.aborted && entry.holders && !entry.retry) {
         entry.retry = setTimeout(() => { entry.retry = undefined; void this.pull(sessionId, entry); }, delay);
@@ -297,7 +301,7 @@ export class TranscriptIngest {
           entry.failure = undefined;
         }, failed);
       } catch (error) {
-        if (!entry.abort.signal.aborted) { failed(error); this.report(sessionId, error); }
+        if (!entry.abort.signal.aborted) { failed(error); this.report(sessionId, error, entry.failures); }
       } finally { entry.pullActive = false; }
       if ((again || entry.pullAgain) && !entry.abort.signal.aborted && !entry.retry) {
         await new Promise(resolve => setImmediate(resolve));
@@ -323,7 +327,7 @@ export class TranscriptIngest {
       catch (error) {
         if (entry.abort.signal.aborted) return;
         failed?.(error);
-        this.report(sessionId, error);
+        this.report(sessionId, error, entry.failures);
       }
     });
     entry.tail = run;
@@ -349,8 +353,12 @@ export class TranscriptIngest {
     if (this.followed.get(sessionId) === entry) this.followed.delete(sessionId);
   }
 
-  private report(sessionId: string, error: unknown): void {
-    console.warn(`[sync] reading the transcript of ${sessionId} failed:`, error);
+  private report(sessionId: string, error: unknown, failures?: number): void {
+    // Transient NATIVE_HISTORY_CHANGED 409s happen when a live CLI appends/rotates mid-read and
+    // recover on the immediate 100ms retry; log only if the conflict persists.
+    if (!isHistoryChangedError(error) || (failures ?? 3) >= 3) {
+      console.warn(`[sync] reading the transcript of ${sessionId} failed:`, error);
+    }
     for (const listener of this.errorListeners) {
       try { listener(sessionId, error); } catch { /* a listener must not stop the others */ }
     }

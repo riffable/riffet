@@ -12,6 +12,8 @@ const DEFAULT_PAGES = 1000;
  * reached in normal running, near enough that the log stays bounded (about 80 MB) if the worker stalls.
  */
 const BACKSTOP_PAGES = 20_000;
+const TRUNCATE_WAL_BYTES = 16 * 1024 * 1024;
+const MAX_BUSY_RETRIES = 30;
 const POLL_MS = 2_000;
 const INLINE_POLL_MS = 10_000;
 const STOP_WAIT_MS = 2_000;
@@ -28,7 +30,14 @@ const { DatabaseSync } = require('node:sqlite');
 const targets = workerData.paths.map(path => {
   const db = new DatabaseSync(path, { timeout: 0 });
   try { db.exec('PRAGMA cache_size=-256; PRAGMA mmap_size=0;'); } catch {}
-  return { path, db, checkpoint: db.prepare('PRAGMA wal_checkpoint(PASSIVE)'), seen: -1 };
+  return {
+    path,
+    db,
+    checkpoint: db.prepare('PRAGMA wal_checkpoint(PASSIVE)'),
+    truncate: db.prepare('PRAGMA wal_checkpoint(TRUNCATE)'),
+    seen: -1,
+    busyRetries: 0,
+  };
 });
 let lastChangeAt = Date.now();
 const stop = () => {
@@ -39,11 +48,46 @@ const stop = () => {
 const timer = setInterval(() => {
   let changedAny = false;
   for (const target of targets) {
-    let changed;
-    try { changed = statSync(target.path + '-wal').mtimeMs; } catch { continue; }
-    // The log's file only changes when a commit appends to it: an idle database is left alone.
-    if (changed === target.seen) continue;
-    try { target.checkpoint.get(); target.seen = changed; changedAny = true; } catch {}
+    let walStat;
+    try { walStat = statSync(target.path + '-wal'); } catch { continue; }
+    if (walStat.mtimeMs !== target.seen) target.busyRetries = 0;
+    const needsShrink = walStat.size > workerData.truncateWalBytes;
+    const retriesExhausted = target.busyRetries > workerData.maxBusyRetries;
+    // The log's file only changes when a commit appends to it: an idle database is left alone,
+    // unless an earlier PASSIVE/TRUNCATE round was partially blocked and retries have not been exhausted.
+    if (walStat.mtimeMs === target.seen && ((target.busyRetries === 0 && !needsShrink) || retriesExhausted)) continue;
+    try {
+      const row = target.checkpoint.get();
+      const complete = Boolean(row && row.busy === 0 && row.checkpointed >= row.log);
+      if (complete) {
+        let shrunk = !needsShrink;
+        if (needsShrink) {
+          try {
+            const tr = target.truncate.get();
+            shrunk = Boolean(tr && tr.busy === 0);
+          } catch {}
+        }
+        let afterMtime = walStat.mtimeMs;
+        try { afterMtime = statSync(target.path + '-wal').mtimeMs; } catch {}
+        if (shrunk) {
+          target.seen = afterMtime;
+          target.busyRetries = 0;
+          changedAny = true;
+        } else {
+          target.busyRetries += 1;
+          if (target.busyRetries <= workerData.maxBusyRetries) changedAny = true;
+          else target.seen = afterMtime;
+        }
+      } else {
+        target.busyRetries += 1;
+        if (target.busyRetries <= workerData.maxBusyRetries) changedAny = true;
+        else target.seen = walStat.mtimeMs;
+      }
+    } catch {
+      target.busyRetries += 1;
+      if (target.busyRetries <= workerData.maxBusyRetries) changedAny = true;
+      else target.seen = walStat.mtimeMs;
+    }
   }
   if (changedAny) {
     lastChangeAt = Date.now();
@@ -60,6 +104,10 @@ export interface WalCheckpointOptions {
   mode?: 'worker' | 'inline';
   /** Idle period (ms) with no WAL writes before the background worker exits to free its V8 isolate (0 keeps it resident). */
   idleMs?: number;
+  /** Worker poll interval in ms (defaults to 2000). */
+  pollMs?: number;
+  /** WAL file size threshold in bytes above which a completed PASSIVE checkpoint attempts a non-blocking TRUNCATE (defaults to 16 MiB). */
+  truncateWalBytes?: number;
 }
 
 /**
@@ -93,8 +141,10 @@ export function startWalCheckpoints(
         try { changed = statSync(`${target.path}-wal`).mtimeMs; } catch { continue; }
         if (changed === seen.get(target.path)) continue;
         try {
-          target.db.exec('PRAGMA wal_checkpoint(PASSIVE)');
-          seen.set(target.path, changed);
+          const row = target.db.prepare('PRAGMA wal_checkpoint(PASSIVE)').get() as { busy?: number; log?: number; checkpointed?: number } | undefined;
+          if (row && row.busy === 0 && (row.checkpointed ?? 0) >= (row.log ?? 0)) {
+            seen.set(target.path, changed);
+          }
         } catch { /* database busy or closed */ }
       }
     }, INLINE_POLL_MS);
@@ -103,6 +153,8 @@ export function startWalCheckpoints(
   }
 
   const idleMs = options.idleMs ?? SERVER_PROFILE_BUDGET.full.walWorkerIdleMs;
+  const pollMs = options.pollMs ?? POLL_MS;
+  const truncateWalBytes = options.truncateWalBytes ?? TRUNCATE_WAL_BYTES;
   const setLimits = (pages: number): void => {
     for (const { db } of targets) {
       try { db.exec(`PRAGMA wal_autocheckpoint=${pages}`); } catch { /* The database is already closed. */ }
@@ -134,7 +186,7 @@ export function startWalCheckpoints(
       created = new Worker(WORKER, {
         eval: true,
         name: 'riffet-wal',
-        workerData: { paths: targets.map(t => t.path), pollMs: POLL_MS, idleMs },
+        workerData: { paths: targets.map(t => t.path), pollMs, idleMs, truncateWalBytes, maxBusyRetries: MAX_BUSY_RETRIES },
       });
     } catch {
       return false;

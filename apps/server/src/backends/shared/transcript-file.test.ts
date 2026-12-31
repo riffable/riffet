@@ -1,4 +1,4 @@
-import { renameSync } from 'node:fs';
+import { chmodSync, renameSync } from 'node:fs';
 import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -50,6 +50,28 @@ it('refuses a replacement after the first record even when the reader stops at t
     expect((await reader.next()).value?.text).toBe('one');
     await rename(replacement, file);
     await expect(reader.return(undefined)).rejects.toMatchObject({ code: 'NATIVE_HISTORY_CHANGED' });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it('tolerates metadata-only ctime updates on append-only reads while keeping strict reads guarded', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'riffet-native-history-'));
+  try {
+    const file = join(directory, 'history.jsonl');
+    await writeFile(file, 'one\ntwo\n');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const batch = await transcriptBatch(file, 0, 4, undefined, () => {
+      chmodSync(file, 0o600);
+      return true;
+    }, { maxLineBytes: 2 });
+    expect(batch.lines.length).toBeGreaterThan(0);
+
+    const strict = transcriptLines(file, { allowAppend: false });
+    expect((await strict.next()).value?.text).toBe('one');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    chmodSync(file, 0o644);
+    await expect(strict.return(undefined)).rejects.toMatchObject({ code: 'NATIVE_HISTORY_CHANGED' });
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

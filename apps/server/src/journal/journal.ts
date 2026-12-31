@@ -28,9 +28,12 @@ export {
 };
 
 const sha1 = (text: string) => createHash('sha1').update(text).digest('base64');
+const HEAD_CACHE_MAX = 512;
 
 export class Journal {
   private readonly statements = new Map<string, StatementSync>();
+  private readonly headCache = new Map<string, JournalHead | null>();
+  private cacheRollbackArmed = false;
   private depth = 0;
   private savepointSeq = 0;
   private joinedEnclosing = false;
@@ -59,10 +62,34 @@ export class Journal {
       sql: text => this.sql(text),
       tx: fn => this.tx(fn),
       whenSettled: fn => this.whenSettled(fn),
+      invalidateHead: sessionId => this.invalidateHead(sessionId),
       isBlobGcHeld: () => this.isBlobGcHeld(),
       getBlob: hash => this.getBlob(hash),
       storePreparedBlob: (prepared, stamp) => this.storePreparedBlob(prepared, stamp),
     };
+  }
+
+  private armHeadCacheRollback(): void {
+    if (this.cacheRollbackArmed) return;
+    this.cacheRollbackArmed = true;
+    this.whenSettled(committed => {
+      this.cacheRollbackArmed = false;
+      if (!committed) this.headCache.clear();
+    });
+  }
+
+  private cacheHead(sessionId: string, head: JournalHead | null): void {
+    if (this.headCache.has(sessionId)) this.headCache.delete(sessionId);
+    else if (this.headCache.size >= HEAD_CACHE_MAX) {
+      const oldest = this.headCache.keys().next().value;
+      if (oldest !== undefined) this.headCache.delete(oldest);
+    }
+    this.headCache.set(sessionId, head);
+  }
+
+  private invalidateHead(sessionId: string): void {
+    this.headCache.delete(sessionId);
+    this.armHeadCacheRollback();
   }
 
   setFallbackBlobResolver(resolver: FallbackBlobResolver | undefined): void {
@@ -76,7 +103,10 @@ export class Journal {
   }
 
   tx<T>(fn: () => T): T {
-    if (this.transaction) return this.transaction(fn);
+    if (this.transaction) {
+      try { return this.transaction(fn); }
+      catch (error) { this.headCache.clear(); throw error; }
+    }
     if (this.depth) {
       if (!this.joinedEnclosing) return fn();
       const sp = `j_sp_${++this.savepointSeq}`;
@@ -86,6 +116,7 @@ export class Journal {
         this.db.exec(`RELEASE SAVEPOINT ${sp}`);
         return result;
       } catch (error) {
+        this.headCache.clear();
         try { this.db.exec(`ROLLBACK TO SAVEPOINT ${sp}; RELEASE SAVEPOINT ${sp}`); } catch { /* connection closed */ }
         throw error;
       }
@@ -108,6 +139,7 @@ export class Journal {
             try { this.db.exec('ROLLBACK'); } catch { /* ignore */ }
           }
         }
+        if (!settled) this.headCache.clear();
         this.settle(settled);
       });
       const sp = `j_sp_${++this.savepointSeq}`;
@@ -117,13 +149,14 @@ export class Journal {
         this.db.exec(`RELEASE SAVEPOINT ${sp}`);
         return result;
       } catch (error) {
+        this.headCache.clear();
         try { this.db.exec(`ROLLBACK TO SAVEPOINT ${sp}; RELEASE SAVEPOINT ${sp}`); } catch { /* connection closed */ }
         throw error;
       }
     }
     this.db.exec('BEGIN IMMEDIATE'); this.depth++;
     try { const result = fn(); this.db.exec('COMMIT'); this.depth--; this.settle(true); return result; }
-    catch (error) { this.db.exec('ROLLBACK'); this.depth--; this.settle(false); throw error; }
+    catch (error) { this.headCache.clear(); this.db.exec('ROLLBACK'); this.depth--; this.settle(false); throw error; }
   }
 
   private settle(committed: boolean): void { for (const hook of this.settleHooks.splice(0)) hook(committed); }
@@ -171,8 +204,12 @@ export class Journal {
   }
 
   peek(sessionId: string): JournalHead | undefined {
+    const cached = this.headCache.get(sessionId);
+    if (cached !== undefined) return cached ? { ...cached } : undefined;
     const row = this.sql('SELECT session_id,generation,last_seq,ingest_cursor,identity,projection_seq,compacted_seq,updated_at FROM journal_heads WHERE session_id=?').get(sessionId) as HeadRow | undefined;
-    return row ? this.headOf(row) : undefined;
+    const head = row ? this.headOf(row) : null;
+    this.cacheHead(sessionId, head);
+    return head ? { ...head } : undefined;
   }
 
   keysOf(sessionId: string): string[] {
@@ -190,22 +227,37 @@ export class Journal {
     if (existing) return existing;
     this.refuseDeleted(sessionId);
     return this.tx(() => {
-      this.sql('INSERT OR IGNORE INTO journal_heads(session_id,generation,last_seq,updated_at) VALUES(?,?,0,?)').run(sessionId, randomUUID(), new Date().toISOString());
+      const generation = randomUUID();
+      const updatedAt = new Date().toISOString();
+      const changes = Number(this.sql('INSERT OR IGNORE INTO journal_heads(session_id,generation,last_seq,updated_at) VALUES(?,?,0,?)').run(sessionId, generation, updatedAt).changes);
+      if (changes > 0) {
+        const created: JournalHead = { sessionId, generation, lastSeq: 0, ingestCursor: null, projectionSeq: 0, compactedSeq: 0, updatedAt };
+        this.cacheHead(sessionId, created);
+        this.armHeadCacheRollback();
+        return { ...created };
+      }
+      this.headCache.delete(sessionId);
       return this.peek(sessionId)!;
     });
   }
 
   setCursor(sessionId: string, cursor: string | null): void {
     this.tx(() => {
-      this.head(sessionId);
-      this.sql('UPDATE journal_heads SET ingest_cursor=?, updated_at=? WHERE session_id=?').run(cursor, new Date().toISOString(), sessionId);
+      const existing = this.head(sessionId);
+      const updatedAt = new Date().toISOString();
+      this.sql('UPDATE journal_heads SET ingest_cursor=?, updated_at=? WHERE session_id=?').run(cursor, updatedAt, sessionId);
+      this.cacheHead(sessionId, { ...existing, ingestCursor: cursor, updatedAt });
+      this.armHeadCacheRollback();
     });
   }
 
   setIdentity(sessionId: string, identity: string): void {
     this.tx(() => {
-      this.head(sessionId);
-      this.sql('UPDATE journal_heads SET identity=?, updated_at=? WHERE session_id=?').run(identity, new Date().toISOString(), sessionId);
+      const existing = this.head(sessionId);
+      const updatedAt = new Date().toISOString();
+      this.sql('UPDATE journal_heads SET identity=?, updated_at=? WHERE session_id=?').run(identity, updatedAt, sessionId);
+      this.cacheHead(sessionId, { ...existing, identity, updatedAt });
+      this.armHeadCacheRollback();
     });
   }
 
@@ -252,8 +304,11 @@ export class Journal {
       const cursor = options.cursor === undefined ? head.ingestCursor : options.cursor;
       if (seq === head.lastSeq && cursor === head.ingestCursor) return { head, rows };
       this.sql('UPDATE journal_heads SET last_seq=?, ingest_cursor=?, updated_at=? WHERE session_id=?').run(seq, cursor, stamp, sessionId);
+      const nextHead: JournalHead = { ...head, lastSeq: seq, ingestCursor: cursor, updatedAt: stamp };
+      this.cacheHead(sessionId, nextHead);
+      this.armHeadCacheRollback();
       if (seq > head.lastSeq) this.note(sessionId, { generation: head.generation, fromSeq: head.lastSeq + 1, toSeq: seq });
-      return { head: { ...head, lastSeq: seq, ingestCursor: cursor, updatedAt: stamp }, rows };
+      return { head: { ...nextHead }, rows };
     });
   }
 
@@ -263,6 +318,8 @@ export class Journal {
       this.sql("DELETE FROM session_blobs WHERE session_id=? AND type NOT IN ('application/vnd.riffet.discussion+json','application/vnd.riffet.session-reference+json') AND type NOT LIKE 'image/%'").run(sessionId);
       this.sql('DELETE FROM journal_events WHERE session_id=?').run(sessionId);
       this.sql('DELETE FROM journal_heads WHERE session_id=?').run(sessionId);
+      this.cacheHead(sessionId, null);
+      this.armHeadCacheRollback();
       const head = this.head(sessionId);
       this.note(sessionId, { generation: head.generation, fromSeq: 1, toSeq: 0, reset: 'rebuilt' });
       return head;
@@ -273,7 +330,10 @@ export class Journal {
     this.tx(() => {
       this.sql('DELETE FROM session_blobs WHERE session_id=?').run(sessionId);
       this.sql('DELETE FROM journal_events WHERE session_id=?').run(sessionId);
-      if (Number(this.sql('DELETE FROM journal_heads WHERE session_id=?').run(sessionId).changes)) this.note(sessionId, { fromSeq: 1, toSeq: 0, reset: 'dropped' });
+      const changes = Number(this.sql('DELETE FROM journal_heads WHERE session_id=?').run(sessionId).changes);
+      this.cacheHead(sessionId, null);
+      this.armHeadCacheRollback();
+      if (changes) this.note(sessionId, { fromSeq: 1, toSeq: 0, reset: 'dropped' });
     });
   }
 
@@ -675,14 +735,19 @@ export class Journal {
 
   private saveProjection(sessionId: string, projection: SessionProjection): void {
     this.sql('UPDATE journal_heads SET projection=?, projection_seq=? WHERE session_id=?').run(JSON.stringify(projection), projection.asOfSeq, sessionId);
+    const cached = this.headCache.get(sessionId);
+    if (cached) {
+      this.cacheHead(sessionId, { ...cached, projectionSeq: projection.asOfSeq });
+      this.armHeadCacheRollback();
+    }
   }
 
   projection(sessionId: string): SessionProjection {
     const head = this.head(sessionId);
-    const stored = this.sql('SELECT projection FROM journal_heads WHERE session_id=?').get(sessionId) as { projection: string | null };
+    const stored = this.sql('SELECT projection, projection_seq FROM journal_heads WHERE session_id=?').get(sessionId) as { projection: string | null; projection_seq: number };
     let cached: SessionProjection | undefined;
     try { cached = stored.projection ? JSON.parse(stored.projection) as SessionProjection : undefined; } catch { cached = undefined; }
-    const valid = cached && cached.v === 1 && cached.asOfSeq === head.projectionSeq && cached.asOfSeq <= head.lastSeq
+    const valid = cached && cached.v === 1 && cached.asOfSeq === stored.projection_seq && cached.asOfSeq <= head.lastSeq
       && cached.check === projectionCheck(cached.asOfSeq, this.rowDigestAt(sessionId, cached.asOfSeq));
     if (!valid) return this.rebuildProjection(sessionId);
     if (cached!.asOfSeq === head.lastSeq) return cached!;

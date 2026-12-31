@@ -62,9 +62,13 @@ export async function captureTranscriptFile(path: string): Promise<TranscriptFil
 }
 
 function matches(before: TranscriptFileStamp, current: TranscriptFileStamp, allowAppend: boolean): boolean {
-  return before.dev === current.dev && before.ino === current.ino
-    && ((allowAppend && current.size > before.size)
-      || (before.size === current.size && before.mtimeMs === current.mtimeMs && before.ctimeMs === current.ctimeMs));
+  if (before.dev !== current.dev || before.ino !== current.ino) return false;
+  if (allowAppend) {
+    // Append-only native journals may grow or receive metadata-only updates (e.g. chmod updating ctime)
+    // without modifying the already-written prefix; same-size mtime changes or truncation still fail.
+    return current.size > before.size || (current.size === before.size && before.mtimeMs === current.mtimeMs);
+  }
+  return before.size === current.size && before.mtimeMs === current.mtimeMs && before.ctimeMs === current.ctimeMs;
 }
 
 /** Read the captured prefix on one file descriptor. Check identity even when the caller stops at a cutoff. */

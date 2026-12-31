@@ -490,4 +490,35 @@ describe('session journal', () => {
       expect(trimmed.data.content[0]!.content.text).toContain('archived tool output trimmed');
     } finally { db.close(); }
   });
+
+  it('caches peek() heads across reads and clears stale entries on transaction rollback', () => {
+    const db = new DatabaseSync(':memory:');
+    const journal = new Journal(db);
+    try {
+      expect(journal.peek('missing')).toBeUndefined();
+      const created = journal.head('s-cache');
+      expect(journal.peek('s-cache')).toEqual(created);
+      journal.setCursor('s-cache', 'cur-1');
+      journal.setIdentity('s-cache', 'id-1');
+      expect(journal.peek('s-cache')?.ingestCursor).toBe('cur-1');
+      expect(journal.peek('s-cache')?.identity).toBe('id-1');
+
+      // A rolled-back transaction must not leave uncommitted cursor/seq updates in the peek cache.
+      expect(() => journal.tx(() => {
+        journal.setCursor('s-cache', 'cur-rolled-back');
+        journal.append('s-cache', [{ kind: 'user_message_chunk', nativeId: 'm1', payload: { text: 'boom' } }], { cursor: 'cur-rolled-back' });
+        throw new Error('force rollback');
+      })).toThrow('force rollback');
+      const afterRollback = journal.peek('s-cache')!;
+      expect(afterRollback.ingestCursor).toBe('cur-1');
+      expect(afterRollback.lastSeq).toBe(0);
+
+      // Rebuilding and dropping keep peek() coherent.
+      const rebuilt = journal.rebuild('s-cache');
+      expect(rebuilt.generation).not.toBe(created.generation);
+      expect(journal.peek('s-cache')?.generation).toBe(rebuilt.generation);
+      journal.drop('s-cache');
+      expect(journal.peek('s-cache')).toBeUndefined();
+    } finally { db.close(); }
+  });
 });
