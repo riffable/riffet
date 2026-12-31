@@ -70,10 +70,45 @@ describe('url-title helpers', () => {
     const fetchImpl = vi.fn();
     expect(await resolveUrlTitle('file:///etc/passwd', { fetchImpl })).toEqual({});
     expect(await resolveUrlTitle('http://127.0.0.1:4337/secret', { fetchImpl })).toEqual({});
+    expect(await resolveUrlTitle('http://[::1]/admin', { fetchImpl })).toEqual({});
     expect(await resolveUrlTitle('http://localhost/admin', { fetchImpl })).toEqual({});
     expect(await resolveUrlTitle('https://example.com/docs/intro', { fetchImpl })).toEqual({});
     expect(await resolveUrlTitle('https://api.service.io/items/{id}', { fetchImpl })).toEqual({});
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('checks every redirect hop before requesting it', async () => {
+    const lookupImpl = vi.fn(async (hostname: string) => [{
+      address: hostname === 'public.io' ? '93.184.216.34' : '127.0.0.1',
+      family: 4,
+    }]);
+    const fetchImpl = vi.fn(async () => new Response(null, {
+      status: 302,
+      headers: { location: 'https://internal.io/admin' },
+    }));
+
+    expect(await resolveUrlTitle('https://public.io/start', { fetchImpl, lookupImpl })).toEqual({});
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(lookupImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ redirect: 'manual' }),
+    );
+  });
+
+  it('follows a checked same-host redirect and reads the final HTML title', async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.endsWith('/start')) {
+        return new Response(null, { status: 302, headers: { location: '/final' } });
+      }
+      return new Response('<html><head><title>Final page</title></head></html>', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      });
+    });
+
+    expect(await resolveUrlTitle('https://93.184.216.34/start', { fetchImpl })).toEqual({ title: 'Final page' });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
   it('persists resolved titles to SQLite-backed store and serves cachedOnly batch reads without external calls', async () => {

@@ -1,7 +1,9 @@
 import { execFile } from 'node:child_process';
+import type { LookupAddress } from 'node:dns';
 import { lookup } from 'node:dns/promises';
 import net from 'node:net';
 import { promisify } from 'node:util';
+import { getPinnedResponse } from '../safe-http.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -21,6 +23,7 @@ const NEGATIVE_TTL_MS = 10 * 60 * 1000;
 const MAX_URL_LENGTH = 2048;
 const MAX_HTML_BYTES = 64 * 1024;
 const FETCH_TIMEOUT_MS = 3500;
+const MAX_REDIRECTS = 3;
 const LARK_TIMEOUT_MS = 6000;
 const MAX_CONCURRENT_LARK = 3;
 
@@ -127,8 +130,12 @@ const RESERVED_EXAMPLE_HOSTS = new Set([
 ]);
 const PLACEHOLDER_URL_RE = /[{}\[\]<>]|\.\.\.|…/;
 
+function bareHostname(hostname: string): string {
+  return hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+}
+
 function isBlockedHostname(hostname: string): boolean {
-  const lower = hostname.toLowerCase().replace(/\.$/, '');
+  const lower = bareHostname(hostname);
   if (!lower || lower === 'localhost' || lower.endsWith('.localhost') || lower.endsWith('.local')) return true;
   if (RESERVED_EXAMPLE_HOSTS.has(lower) || lower.endsWith('.example') || lower.endsWith('.test') || lower.endsWith('.invalid')) return true;
   if (net.isIP(lower)) return isPrivateIp(lower);
@@ -196,62 +203,97 @@ async function resolveLarkTitle(url: string): Promise<UrlTitleResult> {
   }
 }
 
-async function resolveWebHtmlTitle(parsed: URL, fetchImpl: typeof fetch): Promise<UrlTitleResult> {
-  if (isBlockedHostname(parsed.hostname)) return {};
-  try {
-    const records = await lookup(parsed.hostname, { all: true });
-    if (!records.length || records.some(record => isPrivateIp(record.address))) return {};
-  } catch {
-    return {};
-  }
+const HTML_REQUEST_HEADERS = {
+  accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
+  'user-agent': 'RiffetLinkPreview/1.0',
+};
 
+type AddressLookup = (hostname: string) => Promise<LookupAddress[]>;
+type TitleFetch = (input: string, init?: RequestInit) => Promise<Response>;
+
+const defaultLookup: AddressLookup = hostname => lookup(hostname, { all: true });
+
+/** Resolves every hop and refuses a mixture of public and private answers. */
+async function checkedHosts(url: URL, lookupImpl: AddressLookup): Promise<string[] | undefined> {
+  if (url.username || url.password) return undefined;
+  const hostname = bareHostname(url.hostname);
+  if (isBlockedHostname(hostname)) return undefined;
+  if (net.isIP(hostname)) return [hostname];
+  try {
+    const records = await lookupImpl(hostname);
+    if (!records.length || records.some(record => isPrivateIp(record.address))) return undefined;
+    return records.map(record => record.address);
+  } catch {
+    return undefined;
+  }
+}
+
+async function resolveWebHtmlTitle(
+  parsed: URL,
+  deps: Pick<ResolveUrlTitleDeps, 'fetchImpl' | 'lookupImpl'>,
+): Promise<UrlTitleResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  const lookupImpl = deps.lookupImpl ?? defaultLookup;
+  // Tests inject fetchImpl. Production uses the pinned dialer, which connects only to the addresses
+  // checked for that hop while retaining the URL's Host header and TLS server name.
+  const fetchPage = async (url: URL, hosts: readonly string[]): Promise<Response> => {
+    if (deps.fetchImpl) {
+      return deps.fetchImpl(url.toString(), {
+        method: 'GET', redirect: 'manual', signal: controller.signal, headers: HTML_REQUEST_HEADERS,
+      });
+    }
+    return getPinnedResponse(url, hosts, HTML_REQUEST_HEADERS, controller.signal, controller.signal);
+  };
+
   try {
-    const response = await fetchImpl(parsed.toString(), {
-      method: 'GET',
-      redirect: 'follow',
-      signal: controller.signal,
-      headers: {
-        accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
-        'user-agent': 'RiffetLinkPreview/1.0',
-      },
-    });
-    if (!response.ok) return {};
-    // Guard against redirects into loopback/private hosts.
-    if (response.url) {
-      try {
-        const finalUrl = new URL(response.url);
-        if (finalUrl.protocol !== 'http:' && finalUrl.protocol !== 'https:') return {};
-        if (isBlockedHostname(finalUrl.hostname)) return {};
-      } catch {
+    let current = parsed;
+    for (let hop = 0; ; hop++) {
+      const hosts = await checkedHosts(current, lookupImpl);
+      if (!hosts) return {};
+      const response = await fetchPage(current, hosts);
+
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('location');
+        void response.body?.cancel().catch(() => {});
+        if (!location || hop >= MAX_REDIRECTS) return {};
+        let next: URL;
+        try { next = new URL(location, current); } catch { return {}; }
+        if (next.protocol !== 'http:' && next.protocol !== 'https:') return {};
+        // The next iteration validates the host and every resolved address before connecting.
+        current = next;
+        continue;
+      }
+      if (response.status < 200 || response.status > 299) {
+        void response.body?.cancel().catch(() => {});
         return {};
       }
-    }
-    const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
-    if (contentType && !contentType.includes('text/html') && !contentType.includes('application/xhtml+xml')) {
-      return {};
-    }
-    const reader = response.body?.getReader();
-    if (!reader) return {};
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    try {
-      while (total < MAX_HTML_BYTES) {
-        const { done, value } = await reader.read();
-        if (done || !value) break;
-        const remaining = MAX_HTML_BYTES - total;
-        chunks.push(value.byteLength > remaining ? value.subarray(0, remaining) : value);
-        total += Math.min(value.byteLength, remaining);
-        const partial = Buffer.concat(chunks).toString('utf8');
-        if (/<\/head>/i.test(partial) || /<\/title>/i.test(partial)) break;
+      const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+      if (contentType && !contentType.includes('text/html') && !contentType.includes('application/xhtml+xml')) {
+        void response.body?.cancel().catch(() => {});
+        return {};
       }
-    } finally {
-      void reader.cancel().catch(() => {});
+      const reader = response.body?.getReader();
+      if (!reader) return {};
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      try {
+        while (total < MAX_HTML_BYTES) {
+          const { done, value } = await reader.read();
+          if (done || !value) break;
+          const remaining = MAX_HTML_BYTES - total;
+          chunks.push(value.byteLength > remaining ? value.subarray(0, remaining) : value);
+          total += Math.min(value.byteLength, remaining);
+          const partial = Buffer.concat(chunks).toString('utf8');
+          if (/<\/head>/i.test(partial) || /<\/title>/i.test(partial)) break;
+        }
+      } finally {
+        void reader.cancel().catch(() => {});
+      }
+      const html = Buffer.concat(chunks).toString('utf8');
+      const title = extractHtmlTitle(html);
+      return title ? { title } : {};
     }
-    const html = Buffer.concat(chunks).toString('utf8');
-    const title = extractHtmlTitle(html);
-    return title ? { title } : {};
   } catch {
     return {};
   } finally {
@@ -260,7 +302,8 @@ async function resolveWebHtmlTitle(parsed: URL, fetchImpl: typeof fetch): Promis
 }
 
 export interface ResolveUrlTitleDeps {
-  fetchImpl?: typeof fetch;
+  fetchImpl?: TitleFetch;
+  lookupImpl?: AddressLookup;
   resolveLark?: (url: string) => Promise<UrlTitleResult>;
   persistence?: UrlTitlePersistence;
   now?: () => number;
@@ -306,7 +349,7 @@ export async function resolveUrlTitle(rawUrl: string, deps: ResolveUrlTitleDeps 
     if (isLarkInspectableUrl(parsed)) {
       result = await (deps.resolveLark ?? resolveLarkTitle)(normalized);
     } else if (!LARK_HOST_RE.test(parsed.hostname)) {
-      result = await resolveWebHtmlTitle(parsed, deps.fetchImpl ?? fetch);
+      result = await resolveWebHtmlTitle(parsed, deps);
     }
     const doneAt = deps.now?.() ?? Date.now();
     writeCache(normalized, result, doneAt);

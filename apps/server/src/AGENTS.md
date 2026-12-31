@@ -65,7 +65,7 @@ verify:
 - 新发言加入列表就要落库再等席位拉起 Agent，否则拉起期间重启会丢发言，讨论恢复成无可继续步骤的「暂停」。
 - 结构化记录先按整段或最外层花括号解析 JSON，失败才取代码围栏：审阅建议字段常含 ```，先取围栏会截到字符串内部；记录失败写 `recordError`，可用 `continue` 的 `record` 单独重跑。
 - 一场讨论持有的会话是席位当前会话加各发言的 `runId`/`recordRunId` 所在会话（`sessionsOf`）：换模型、归档重开后旧会话仍有此前过程和输入，只随讨论删除；启动清理不被任何讨论持有的席位会话（`council.holds`），首条发送时会话已建、席位还没记下它就重启的也在其中。
-- 证书报 `illegal padding` 时查 `links/identity.ts`。序列号首字节清符号位后可能为零，DER 正整数须用最短编码。
+- 证书报 `illegal padding` 时查 `links/identity.ts`。序列号首字节清符号位后可能为零，DER 正整数须用最短编码。链接标题的每一跳都重新校验并固定 IP。
 - `ERR_HTTP2_INVALID_STREAM` 可能由 `HEADERS` 和 `RST_STREAM` 同时到达触发。经 `links/wire.ts#respond` 回复，先查 `destroyed || closed || headersSent`。
 - `links/tunnel.ts#secure` 销毁连接后仍可能收到第二次 `ABORT_ERR`。持续监听错误，失败只处理一次。`crash-diagnostics.ts#readRecentCrashes` 匹配 `crash-*.json` 时排除 `<stateDir>/diagnostics/crash-guard.json`，否则 `status` 格式化 `error.code` 会失败。
 - 异常退出或重启后脱离托管：`cli/launch.ts` 经 `crash-diagnostics.ts` 的 `uncaughtExceptionMonitor` 在退出前同步写 `<stateDir>/diagnostics/crash-*.json`（含插件归因，`status`/`doctor` 展示 24h 内崩溃）；同插件 2 分钟内崩 ≥2 次启动前自动停用，总崩 ≥3 次进 `recovery` 并记入 `<stateDir>/diagnostics/crash-guard.json`；当前目录的登录服务（launchd/systemd）由 `cli/service.ts` 接管，systemd unit 默认 `KillMode=process` 保住 Agent 子进程；无登录服务可用 `riffet start --supervise`（`cli/supervise.ts`）。

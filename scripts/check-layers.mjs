@@ -129,7 +129,7 @@ if (added.size && !update) {
 const LAYERS = [
   ['base', ['changes', 'assistant-capability.ts', 'errors.ts', 'extension-toggles.ts', 'exec.ts', 'locale.ts', 'version.ts', 'environment.ts', 'wsl.ts', 'compat.ts', 'server-log.ts', 'server-id.ts', 'mdns-name.ts',
     'connection-addresses.ts', 'discovery.ts', 'service-files.ts', 'loop-health.ts', 'crash-diagnostics.ts', 'compat-signals.ts', 'surface-drift.ts', 'safe-boundary.ts', 'pairing.ts', 'auth.ts',
-    'process', 'prose', 'clientLogs.ts', 'sqlite-storage.ts', 'wal-checkpoint.ts', 'session-identity.ts', 'session-audience.ts', 'session-title.ts', 'task-workspace-identity.ts', 'task-params.ts', 'preview-formats.ts', 'memory', 'metrics', 'prompts', 'links', 'access']],
+    'process', 'prose', 'clientLogs.ts', 'sqlite-storage.ts', 'wal-checkpoint.ts', 'session-identity.ts', 'session-audience.ts', 'session-title.ts', 'task-workspace-identity.ts', 'task-params.ts', 'preview-formats.ts', 'memory', 'metrics', 'prompts', 'links', 'access', 'safe-http.ts']],
   ['kernel-fact', ['store.ts', 'store', 'settings', 'journal']],
   ['kernel-engine', ['timeline', 'terminal', 'agent-host', 'backends']],
   ['kernel-wire', ['sync', 'native', 'auxiliary']],
