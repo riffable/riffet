@@ -69,10 +69,18 @@ internal class TimelineLoadCoordinator(private val root: String?) {
         for (row in grouping.rows) {
             if (row is TimelineRow.Single) {
                 val assistant = row.item as? TimelineItem.Assistant ?: continue
-                // Keep both split and unsplit rows stable across unrelated stream updates.
-                documents[row.key] = previous.documents[row.key]?.takeIf {
-                    it.row.item === assistant && it.row.footer == row.footer
-                } ?: AssistantLayout(row, assistantPages(assistant, streaming = row.footer == TurnFooter.HELD))
+                val streaming = row.footer == TurnFooter.HELD
+                val prior = previous.documents[row.key]
+                // Keep split and unsplit rows stable across streaming chunks, turn completion, and
+                // docCache LRU evictions so lazy entry keys never disappear underneath the reader.
+                documents[row.key] = when {
+                    prior != null && prior.row.item === assistant && prior.row.footer == row.footer -> prior
+                    streaming -> AssistantLayout(row, emptyList())
+                    prior != null && prior.pages.isEmpty() -> AssistantLayout(row, emptyList())
+                    prior != null && prior.pages.isNotEmpty() && (prior.row.item as? TimelineItem.Assistant)?.text == assistant.text ->
+                        AssistantLayout(row, prior.pages)
+                    else -> AssistantLayout(row, assistantPages(assistant, streaming = false))
+                }
                 continue
             }
             if (row !is TimelineRow.Process || row.items.size < 2 || row.toolCount == 0) continue

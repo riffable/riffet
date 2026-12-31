@@ -149,11 +149,11 @@ internal fun SubagentScreen(
     val grouping = page?.grouping.takeUnless { entering }
     // The gaps are baked into the entries, so a new 会话间距 lays the transcript out again.
     val spacing = TimelineRhythm.scale
-    val layout = remember(grouping, prepared?.plan, prepared?.plan?.pageRevision, entering, folds, folds.version, spacing, hasOlderHistory) {
+    val layout = remember(grouping, prepared?.plan, prepared?.plan?.pageRevision, entering, folds, folds.version, spacing, hasOlderHistory, follow.following) {
         if (entering) previous.layout ?: TimelineLayout(emptyList(), IntArray(0))
         else {
             val rows = grouping?.rows.orEmpty()
-            layoutTimeline(rows, previous.layout, folds, prepared?.plan, hasOlderHistory = hasOlderHistory).also { previous.layout = it }
+            layoutTimeline(rows, previous.layout, folds, prepared?.plan, hasOlderHistory = hasOlderHistory, allowAutoFold = follow.following).also { previous.layout = it }
         }
     }
 

@@ -81,8 +81,9 @@ private fun prepareTail(grouping: TimelineGrouping, active: () -> Boolean) {
  * cancel obsolete work on direction/viewport changes and pause the whole walk on hidden pages.
  */
 @Composable
-internal fun WarmTranscriptViewport(state: LazyListState, layout: TimelineLayout) {
+internal fun WarmTranscriptViewport(state: LazyListState, layout: TimelineLayout, following: Boolean = true) {
     val latest by rememberUpdatedState(layout)
+    val followingNow by rememberUpdatedState(following)
     val shown = visualWorkActive()
     val allowed = LocalWarmupAllowed.current
     LaunchedEffect(state, shown, allowed) {
@@ -139,9 +140,17 @@ internal fun WarmTranscriptViewport(state: LazyListState, layout: TimelineLayout
             }
             if (warmed.isEmpty() || state.isScrollInProgress) return@collectLatest
             val visible = state.layoutInfo.visibleItemsInfo
+            val firstVisible = state.firstVisibleItemIndex
+            val entriesNow = latest.entries
             for ((entry, pages) in warmed) {
                 val row = entry.row as? TimelineRow.Single ?: continue
-                if (visible.none { it.key == entry.key }) latest.plan?.publishPages(row, pages)
+                if (visible.any { it.key == entry.key }) continue
+                // Never insert new lazy page entries above the reader's current reading anchor while off-tail.
+                if (!followingNow) {
+                    val idx = entriesNow.indexOfFirst { it.key == entry.key }
+                    if (idx in 0 until firstVisible) continue
+                }
+                latest.plan?.publishPages(row, pages)
             }
         }
     }

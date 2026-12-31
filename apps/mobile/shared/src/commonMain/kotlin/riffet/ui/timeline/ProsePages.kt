@@ -39,12 +39,14 @@ internal class ProsePage(
 
 /** Use the already prepared document. A cache miss follows the normal single-row loading path. */
 internal fun assistantPages(item: TimelineItem.Assistant, streaming: Boolean): List<ProsePage> {
+    // Never split a live streaming reply into volatile lazy pages: slice boundaries change as
+    // chunks arrive, and a cache miss or stream completion would collapse pages back to page 0.
+    if (streaming) return emptyList()
     val source = normaliseNewlines(item.text)
     val native = ProseEngine.isAvailable
-    val flags = proseFlagsFor(streaming)
+    val flags = proseFlagsFor(streaming = false)
     val slices = when {
         native -> ProseEngine.docCache.slices(source, flags)
-        streaming -> null
         else -> MarkdownCache.get(source)?.prepared?.slices
     }
     if (slices.isNullOrEmpty()) return emptyList()

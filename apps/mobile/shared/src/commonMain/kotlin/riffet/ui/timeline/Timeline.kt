@@ -13,18 +13,11 @@ import riffet.ui.page.plus
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.theme.animatePremultipliedColorAsState
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationVector1D
-import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,7 +29,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -46,7 +38,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -55,12 +46,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -84,7 +70,6 @@ import riffet.ui.focus.LocalFocusCoordinator
 import riffet.ui.state.OpenTrace
 import riffet.ui.state.lifecycleTrace
 import riffet.ui.state.lifecycleTraceEnabled
-import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetMotion
 import riffet.shared.LocalNativeFeatures
 import riffet.shared.NativeFeature
@@ -181,15 +166,9 @@ internal fun Timeline(
     // stays the same when one replaces the other, including when either measures to zero.
     val tailIndex = layout.entries.size
     val entries by rememberUpdatedState(layout.entries)
-    WarmTranscriptViewport(state, layout)
-    val reachTop by rememberUpdatedState(onReachTop)
-    val reachKey by rememberUpdatedState(reachTopKey)
-    val reachBottom by rememberUpdatedState(onReachBottom)
-    val reachBottomState by rememberUpdatedState(reachBottomKey)
+    WarmTranscriptViewport(state, layout, following = follow.following)
     val hasOlderNow by rememberUpdatedState(hasOlderHistory)
     val hasNewerNow by rememberUpdatedState(hasNewerHistory)
-    val loadingNewerNow by rememberUpdatedState(loadingNewerHistory)
-    val readerAtEndCallback by rememberUpdatedState(onReaderAtEndChanged)
     val jumpToPosNow by rememberUpdatedState(onJumpToPos)
     val focusSettledNow by rememberUpdatedState(onFocusSettled)
     val toggleProcess by rememberUpdatedState(folds::toggle)
@@ -198,10 +177,7 @@ internal fun Timeline(
     val scope = rememberCoroutineScope()
     var folding by remember { mutableStateOf(false) }
     val foldReset = remember { arrayOfNulls<Job>(1) }
-    // Fallback scroll anchor preservation runs in LazyColumn's `Modifier.layout` (pre-measure, zero
-    // composition side effects). When the first visible item's key still exists in `layout.entries`,
-    // Compose's own `LazyListScrollPosition` handles index shift natively without disrupting drags.
-    val anchorTracker = remember(state) { ScrollAnchorTracker() }
+    val viewport = remember(state) { TimelineViewportController(state) }
     val foldByReader: (String, Boolean) -> Unit = remember(motion, reduced, folds) {
         { key, open ->
             // Every toggle is launched on its own and always applied; only the end of the window is
@@ -242,9 +218,36 @@ internal fun Timeline(
         }
     }
 
+    // A selection holds the list still: following the tail would scroll the selected row away, and a
+    // row that leaves the lazy list takes its selection and Copy menu with it. The end of the
+    // selection re-runs this and catches up with whatever streamed in meanwhile.
+    val visibility = LocalPageVisibility.current
+    val focusSelecting = LocalFocusCoordinator.current.selecting
+    val pageActive = if (visibility == null) LocalPageActive.current else true
+    val heldNow = viewportHeld || focusSelecting || !pageActive
+
+    val readerDragging = TimelineViewportEffects(
+        controller = viewport,
+        follow = follow,
+        entries = layout.entries,
+        tailIndex = tailIndex,
+        heldNow = heldNow,
+        foldingNow = foldingNow,
+        focusActive = focus != null,
+        findActive = find != null,
+        hasNewerHistory = hasNewerHistory,
+        loadingNewerHistory = loadingNewerHistory,
+        visibility = visibility,
+        reachTop = onReachTop,
+        reachTopKey = reachTopKey,
+        reachBottom = onReachBottom,
+        reachBottomKey = reachBottomKey,
+        onReaderAtEndChanged = onReaderAtEndChanged,
+    )
+
     LaunchedEffect(focus, focusFadeMillis, motion) {
         val target = focus ?: return@LaunchedEffect
-        anchorTracker.focusLanding = true
+        viewport.focusLanding = true
         val index = try {
             // The wait starts once the transcript has rows: a slow load is not a missing message.
             snapshotFlow { entries.isNotEmpty() }.first { it }
@@ -290,7 +293,7 @@ internal fun Timeline(
             state.scrollToItem(resolved)
             resolved
         } finally {
-            anchorTracker.focusLanding = false
+            viewport.focusLanding = false
         }
         try {
             flashRow(entries.getOrNull(index)?.key)
@@ -299,13 +302,6 @@ internal fun Timeline(
         }
     }
 
-    val pin = remember(state) { TailPin() }
-    val dragged = state.interactionSource.collectIsDraggedAsState()
-    // A drag that starts inside a row's own scroller (a tool output, a long message) reaches the list
-    // through nested scroll: the list moves, but its interaction source records no drag and it never
-    // reports a scroll in progress, so without this the pin below takes it back every frame.
-    val nestedDrag = remember { NestedDrag() }
-    val readerDragging by remember { derivedStateOf { dragged.value || nestedDrag.active } }
     // Landing on a find occurrence: wait for its row while the window around it is loaded, land once
     // per request, and give up when the reader takes the list or a newer request arrives. A row the
     // mark cannot be drawn in is tinted whole instead.
@@ -377,103 +373,17 @@ internal fun Timeline(
         val wanted = if (height <= view / 2) info.beforeContentPadding + (view - height) / 2 else info.beforeContentPadding + view / 4
         state.scrollBy(top - wanted)
     }
-    LaunchedEffect(state, follow, layout.entries) {
-        val delta = anchorTracker.pendingDelta
-        if (delta == 0f) return@LaunchedEffect
-        withFrameNanos { } // compose-pitfalls: allow one-frame scroll anchor restore yield
-        anchorTracker.pendingDelta = 0f
-        if (!follow.following && !readerDragging) state.dispatchRawDelta(delta)
-    }
-    LaunchedEffect(state, follow) {
-        // Only the reader's *own* gesture changes the intent to follow. Reaching the bottom of an
-        // evicted older window (`hasNewerNow == true`) is NOT the live tail: keep `following = false`
-        // so `onReachBottom` pages newer rows in seamlessly until the true live end is reached.
-        snapshotFlow { Triple(readerDragging, state.canScrollForward || hasNewerNow, pin.animating) }
-            .collect { (dragging, awayFromLiveEnd, ownScroll) ->
-                if (dragging && !ownScroll) {
-                    if (awayFromLiveEnd || !state.canScrollBackward) follow.following = false
-                    else follow.resume()
-                }
-            }
-    }
-    LaunchedEffect(state, follow) {
-        // Tell the sliding window which end the reader is nearer to, so over-budget eviction always
-        // drops rows from the far end and never yanks rows out from under the reader.
-        snapshotFlow {
-            val measured = entries.isNotEmpty() && state.layoutInfo.visibleItemsInfo.isNotEmpty()
-            follow.following || (measured && state.rowsBelowViewport() <= state.rowsAboveViewport())
-        }.collect { atEnd -> readerAtEndCallback?.invoke(atEnd) }
-    }
-    LaunchedEffect(state, follow) {
-        // Read older pages only after the reader leaves the tail. A short collapsed transcript can
-        // fit on screen even with a full window; paging it while following would evict the newest rows.
-        // The size re-arms after a page lands and the host's [reachTopKey] after request state moves.
-        snapshotFlow {
-            // Before the first measure both `canScroll*` read false, which would pass for "fits on screen".
-            val measured = entries.isNotEmpty() && state.layoutInfo.visibleItemsInfo.isNotEmpty()
-            val viewport = state.layoutInfo.viewportSize.height
-            val near = measured && !follow.following && (
-                state.firstVisibleItemIndex <= TOP_PREFETCH_ITEMS ||
-                    state.rowsAboveViewport() <= TOP_PREFETCH_SCREENS * viewport ||
-                    (!state.canScrollBackward && !state.canScrollForward)
-                )
-            Triple(near, entries.size, reachKey)
-        }.collect { (near, _, _) -> if (near) reachTop?.invoke() }
-    }
-    LaunchedEffect(state, follow) {
-        // While away from the live head (`hasNewerHistory`) and not already jumping back to live
-        // (`!follow.following`), scrolling down toward the end of the resident window loads newer pages.
-        snapshotFlow {
-            val info = state.layoutInfo
-            val visible = info.visibleItemsInfo
-            val measured = entries.isNotEmpty() && visible.isNotEmpty()
-            val lastVisibleIdx = visible.lastOrNull()?.index ?: 0
-            val remaining = (info.totalItemsCount - 1 - lastVisibleIdx).coerceAtLeast(0)
-            val near = measured && !follow.following && hasNewerNow && !loadingNewerNow && (
-                remaining <= BOTTOM_PREFETCH_ITEMS ||
-                    state.rowsBelowViewport() <= BOTTOM_PREFETCH_SCREENS * info.viewportSize.height ||
-                    !state.canScrollForward
-                )
-            Triple(near, entries.size, reachBottomState)
-        }.collect { (near, _, _) -> if (near) reachBottom?.invoke() }
-    }
+
     LaunchedEffect(Unit) {
         snapshotFlow { entries.isNotEmpty() }.first { it }
         withFrameNanos { } // compose-pitfalls: allow one-frame yield before OpenTrace.end
         OpenTrace.end()
     }
-    // A selection holds the list still: following the tail would scroll the selected row away, and a
-    // row that leaves the lazy list takes its selection and Copy menu with it. The end of the
-    // selection re-runs this and catches up with whatever streamed in meanwhile.
-    val visibility = LocalPageVisibility.current
-    val focusSelecting = LocalFocusCoordinator.current.selecting
-    val pageActive = if (visibility == null) LocalPageActive.current else true
-    val heldNow = viewportHeld || focusSelecting || !pageActive
     // Something new arrived while the reader is elsewhere: 回到最新 carries a dot until they return.
     var seenTail by remember { mutableStateOf(tail) }
     LaunchedEffect(tail) {
         if (!follow.following && seenTail != null && tail != seenTail) follow.unread = true
         seenTail = tail
-    }
-    // Only a reader returning to live needs a scroll animation. Wait for a newer window
-    // before starting it, and leave normal tail positioning to the list's measure pass.
-    LaunchedEffect(state, follow, follow.following, hasNewerHistory, heldNow, visibility, tailIndex) {
-        if (!follow.following) {
-            pin.resuming = true
-            return@LaunchedEffect
-        }
-        if (!pin.resuming || heldNow || hasNewerHistory || tailIndex == 0) return@LaunchedEffect
-        if (visibility != null) snapshotFlow { visibility.active }.first { it }
-        snapshotFlow { state.layoutInfo.totalItemsCount }.first { it == tailIndex + 1 }
-        pin.animating = true
-        try {
-            val last = state.layoutInfo.visibleItemsInfo.lastOrNull()
-            if (last?.index != tailIndex || last.offset >= 0) state.animateScrollToItemNear(tailIndex)
-            state.scrollBy(PAST_THE_END.toFloat())
-        } finally {
-            pin.animating = false
-            pin.resuming = false
-        }
     }
     // `adb shell setprop log.tag.RiffetLifecycle DEBUG`, restart, then `adb logcat -s RiffetLifecycle`:
     // Only settled rows should keep their height. The tail changes size by design.
@@ -494,80 +404,36 @@ internal fun Timeline(
 
     val gutter = TimelineRhythm.gutter
     val fadeMillis = motionDuration(reduced, motion.SHORT)
-    val colors = LocalRiffetColors.current
     val fadeIn = LocalNativeFeatures.current.isOn(NativeFeature.FADE_IN)
     val settled = rememberListSettled(state)
-    val tailContent = remember(footer, trailingContent) { Any() }
+    val hasFooter = footer != null
+    val hasTrailing = trailingContent != null
     RiffetMaterialSourceContent {
     CompositionLocalProvider(LocalListSettled provides settled, LocalTimelineList provides state) {
     LazyColumn(
         state = state,
         modifier = modifier
             .layout { measurable, constraints ->
-                // Pin before measuring the new rows. While following, also observe overhang
-                // caused by a child growing in place or by the keyboard reducing the viewport.
-                // Never interrupt a drag, a fling, a selection or an explicit navigation.
-                if (follow.following && !pin.resuming && !heldNow && !hasNewerHistory &&
-                    focus == null && find == null && !foldingNow && !readerDragging &&
-                    !state.isScrollInProgress && visibility?.active != false && tailIndex > 0 &&
-                    pin.needsMeasure(
-                        state, tailContent, layout.entries !== anchorTracker.lastEntries,
-                        contentPadding.calculateBottomPadding().roundToPx(),
-                    )
-                ) {
-                    state.requestScrollToItem(tailIndex, PAST_THE_END)
-                }
-                if (layout.entries !== anchorTracker.lastEntries) {
-                    Snapshot.withoutReadObservation {
-                        val prev = anchorTracker.lastEntries
-                        val next = layout.entries
-                        anchorTracker.lastEntries = next
-                        if (!follow.following && !foldingNow && !anchorTracker.focusLanding && find == null && prev.isNotEmpty() && next.isNotEmpty()) {
-                            val visible = state.layoutInfo.visibleItemsInfo
-                            if (visible.isNotEmpty()) {
-                                val firstIdx = state.firstVisibleItemIndex
-                                val anchorItem = visible.firstOrNull { it.index == firstIdx } ?: visible.first()
-                                if (next.none { it.key == anchorItem.key }) {
-                                    val nextIndexByKey = HashMap<String, Int>(next.size * 2)
-                                    val nextIndexByItem = HashMap<String, Int>(next.size * 2)
-                                    next.forEachIndexed { idx, entry ->
-                                        nextIndexByKey[entry.key] = idx
-                                        for (itemKey in entry.anchorItemKeys()) nextIndexByItem.putIfAbsent(itemKey, idx)
-                                    }
-                                    var restored = false
-                                    for (item in visible) {
-                                        if (item.index < anchorItem.index) continue
-                                        val keyStr = item.key as? String ?: continue
-                                        val matched = nextIndexByKey[keyStr] ?: run {
-                                            val prevEntry = prev.getOrNull(item.index)?.takeIf { it.key == keyStr }
-                                                ?: prev.firstOrNull { it.key == keyStr }
-                                            prevEntry?.anchorItemKeys()?.firstNotNullOfOrNull { nextIndexByItem[it] }
-                                        }
-                                        if (matched != null) {
-                                            if (item.offset <= 0) {
-                                                state.requestScrollToItem(matched, (-item.offset).coerceAtLeast(0))
-                                                anchorTracker.pendingDelta = 0f
-                                            } else {
-                                                state.requestScrollToItem(matched, 0)
-                                                anchorTracker.pendingDelta = -item.offset.toFloat()
-                                            }
-                                            restored = true
-                                            break
-                                        }
-                                    }
-                                    if (!restored && firstIdx > 0) {
-                                        state.requestScrollToItem(firstIdx.coerceAtMost(next.lastIndex), state.firstVisibleItemScrollOffset)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                viewport.onPreMeasure(
+                    entries = layout.entries,
+                    tailIndex = tailIndex,
+                    following = follow.following,
+                    held = heldNow,
+                    hasNewerHistory = hasNewerHistory,
+                    focusActive = focus != null,
+                    findActive = find != null,
+                    folding = foldingNow,
+                    readerDragging = readerDragging,
+                    visible = visibility?.active != false,
+                    hasFooter = hasFooter,
+                    hasTrailing = hasTrailing,
+                    bottomInsetPx = contentPadding.calculateBottomPadding().roundToPx(),
+                )
                 val placeable = measurable.measure(constraints)
                 layout(placeable.width, placeable.height) { placeable.place(0, 0) }
             }
-            .riffetMaterialSource(key = follow, enabled = riffet.ui.page.pageShowsGlass).nestedScroll(nestedDrag)
-            .pointerInput(nestedDrag) { with(nestedDrag) { clearOnRelease() } }
+            .riffetMaterialSource(key = follow, enabled = riffet.ui.page.pageShowsGlass).nestedScroll(viewport.nestedDrag)
+            .pointerInput(viewport.nestedDrag) { with(viewport.nestedDrag) { clearOnRelease() } }
             .onPlaced { listPlace[0] = it },
         // Every tail state clears the composer's edge by the same small amount, while top padding
         // leaves clean breathing room below the top bar's feather transition.
@@ -583,7 +449,7 @@ internal fun Timeline(
             // Fade-in applies only to live rows arriving at the tail while following, or to a turn
             // the reader explicitly unfolds. History pages (`loadOlder` / `loadNewer`) and jumps paint
             // immediately at full opacity so scrolling through long history never flashes blank white.
-            val allowFadeIn = folding || (fadeIn && follow.following && !hasNewerHistory && !pin.resuming)
+            val allowFadeIn = folding || (fadeIn && follow.following && !hasNewerHistory && !viewport.resuming)
             val itemModifier = if (allowFadeIn) {
                 Modifier.animateItem(
                     fadeInSpec = tween(fadeMillis, easing = motion.Standard),
@@ -622,18 +488,17 @@ internal fun Timeline(
                 Modifier.fillMaxWidth().clipToBounds()
                     .layout { measurable, constraints ->
                         val child = measurable.measure(constraints)
-                        val height = pin.height?.value ?: child.height
+                        val height = viewport.tailHeight?.value ?: child.height
                         layout(child.width, height.coerceAtLeast(0)) { child.place(0, 0) }
                     }
                     .onSizeChanged { size ->
-                        val height = pin.height
-                        // Returning to live already scrolls to this item. Measure the current
-                        // card at full height even if a different footer was last on screen.
-                        if (height == null || reduced || !follow.following || pin.resuming) {
-                            pin.height = Animatable(size.height, Int.VectorConverter)
-                        } else {
-                            tailScope.launch { height.animateTo(size.height, motion.spatial()) }
-                        }
+                        viewport.updateTailSlotHeight(
+                            measuredHeight = size.height,
+                            reducedMotion = reduced,
+                            following = follow.following,
+                            animate = { anim, target -> anim.animateTo(target, motion.spatial()) },
+                            launch = { block -> tailScope.launch { block() } },
+                        )
                     },
             ) {
                 footer?.invoke()
@@ -644,101 +509,6 @@ internal fun Timeline(
         }
     }
     }
-    }
-}
-
-/** A return to live may have to wait for paging. Do not snap while it is pending or in flight. */
-private class TailPin {
-    var resuming by mutableStateOf(false)
-    var animating by mutableStateOf(false)
-    var height by mutableStateOf<Animatable<Int, AnimationVector1D>?>(null)
-    private var lastHeight = 0
-    private var lastInset = 0
-    private var lastContent: Any? = null
-
-    fun needsMeasure(state: LazyListState, content: Any, newRows: Boolean, inset: Int): Boolean {
-        val current = height?.value ?: 0
-        val changed = state.canScrollForward || newRows || lastContent !== content || lastHeight != current || lastInset != inset
-        lastHeight = current
-        lastInset = inset
-        lastContent = content
-        return changed
-    }
-}
-
-/** Tracks the previous layout's entry list so fallback scroll re-anchoring runs before measure. */
-private class ScrollAnchorTracker {
-    var lastEntries: List<TimelineEntry> = emptyList()
-    var pendingDelta: Float = 0f
-    var focusLanding: Boolean = false
-}
-
-/**
- * Whether the reader's finger is dragging inside the list, including from a nested scroller. Set by
- * the first drag delta, cleared when the last finger lifts: by then the drag has settled whether the
- * list follows, and a fling that a later touch cancels never reports its end.
- */
-private class NestedDrag : NestedScrollConnection {
-    var active by mutableStateOf(false)
-
-    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-        if (source == NestedScrollSource.UserInput) active = true
-        return Offset.Zero
-    }
-
-    suspend fun PointerInputScope.clearOnRelease() {
-        awaitEachGesture {
-            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            while (awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }) Unit
-            active = false
-        }
-    }
-}
-
-/**
- * Scrolls to [index] with an animation that never crosses more than a few screens: from far away
- * the list first jumps to just short of it, so the animation shows the arrival, not hundreds of rows
- * streaming past.
- */
-internal suspend fun LazyListState.animateScrollToItemNear(index: Int) {
-    val target = index.coerceIn(0, (layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
-    val first = firstVisibleItemIndex
-    val last = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: first
-    val distance = when {
-        target > last -> target - last
-        target < first -> first - target
-        else -> 0
-    }
-    if (distance > JUMP_NEAR_ITEMS) {
-        scrollToItem(if (target > first) (target - JUMP_LEAD_ITEMS).coerceAtLeast(0) else target + JUMP_LEAD_ITEMS)
-    }
-    animateScrollToItem(target)
-}
-
-/** Further than this many rows from the screen, a programmatic scroll jumps to within [JUMP_LEAD_ITEMS] first. */
-private const val JUMP_NEAR_ITEMS = 8
-private const val JUMP_LEAD_ITEMS = 3
-
-/**
- * Whether a [Timeline] keeps the newest row in view, and whether rows arrived while it did not.
- * Only the reader's own scroll, a focus jump and [resume] change [following].
- */
-@Stable
-class TimelineFollow {
-    var following by mutableStateOf(true)
-        internal set
-    var unread by mutableStateOf(false)
-        internal set
-
-    /** Leave the tail when the reader chooses an older turn. */
-    fun pause() {
-        following = false
-    }
-
-    /** Back to the newest row, and keep following it. */
-    fun resume() {
-        following = true
-        unread = false
     }
 }
 
@@ -755,41 +525,6 @@ private fun TimelineEntry.live(): Boolean = when (this) {
     is TimelineEntry.ProcessChild -> turnActive
     is TimelineEntry.ToolRun -> !plan.stale
     is TimelineEntry.ProcessFooter -> row.turnActive
-}
-
-/** A scroll offset beyond any row: the list's measure clamps it to the end of the content. */
-private const val PAST_THE_END = 1_000_000
-
-/** How far above/below the viewport (in viewports or entry count) paging prefetches the next page. */
-private const val TOP_PREFETCH_SCREENS = 2
-private const val BOTTOM_PREFETCH_SCREENS = 2
-private const val TOP_PREFETCH_ITEMS = 6
-private const val BOTTOM_PREFETCH_ITEMS = 6
-
-/**
- * Pixels between the top of the viewport and the oldest loaded row, estimated with the capped
- * average height of the rows on screen (capping prevents a single multi-screen Markdown answer
- * from exaggerating the distance above by 5-10x and suppressing top prefetch).
- */
-private fun LazyListState.rowsAboveViewport(): Float {
-    val visible = layoutInfo.visibleItemsInfo
-    if (visible.isEmpty()) return 0f
-    val viewport = layoutInfo.viewportSize.height.coerceAtLeast(1)
-    val average = (visible.sumOf { it.size }.toFloat() / visible.size).coerceAtMost(viewport * 0.75f)
-    return firstVisibleItemIndex * average + firstVisibleItemScrollOffset
-}
-
-/** Estimated pixels between the bottom of the viewport and the newest loaded row. */
-private fun LazyListState.rowsBelowViewport(): Float {
-    val info = layoutInfo
-    val visible = info.visibleItemsInfo
-    if (visible.isEmpty()) return 0f
-    val viewport = info.viewportSize.height.coerceAtLeast(1)
-    val last = visible.last()
-    val remaining = (info.totalItemsCount - 1 - last.index).coerceAtLeast(0)
-    val overhang = (last.offset + last.size - info.viewportEndOffset).coerceAtLeast(0)
-    val average = (visible.sumOf { it.size }.toFloat() / visible.size).coerceAtMost(viewport * 0.75f)
-    return remaining * average + overhang
 }
 
 /** A message the transcript brings into view once; [token] tells a repeated request apart. */

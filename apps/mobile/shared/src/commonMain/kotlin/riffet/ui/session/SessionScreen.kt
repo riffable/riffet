@@ -375,8 +375,9 @@ fun SessionScreen(
     val running = remember(runs) { runs.lastOrNull { it.isTurnRunning() } }
 
     // The turn navigator and the transcript share one scroll state and one projection: the
-    // presenter's grouping is laid out here and handed to `Timeline`.
-    val listState = rememberLazyListState()
+    // presenter's grouping is laid out here and handed to `Timeline`. Keyed by conversation so
+    // switching team topics never inherits another conversation's scroll offset.
+    val listState = androidx.compose.runtime.key(current.id) { rememberLazyListState() }
     // Hoisted from the transcript: 回到最新 reads it, and sending a message resumes it.
     val follow = remember(current.id) { TimelineFollow() }
     // 会话内查找: the bar replaces the top bar; the transcript only needs where it is landing, so typing
@@ -423,12 +424,12 @@ fun SessionScreen(
     val spacing = TimelineRhythm.scale
     val hasOlderHistory = history?.hasMore == true
     val grouping = presentation?.grouping.takeIf { entered }
-    val layout = remember(grouping, prepared?.plan, prepared?.plan?.pageRevision, entered, folds, folds.version, spacing, hasOlderHistory) {
+    val layout = remember(grouping, prepared?.plan, prepared?.plan?.pageRevision, entered, folds, folds.version, spacing, hasOlderHistory, follow.following) {
         if (!entered) previous.layout ?: TimelineLayout(emptyList(), IntArray(0))
         else {
             val rows = grouping?.rows.orEmpty()
             traced("riffet.timeline.layout") {
-                layoutTimeline(rows, previous.layout, folds, prepared?.plan, hasOlderHistory = hasOlderHistory)
+                layoutTimeline(rows, previous.layout, folds, prepared?.plan, hasOlderHistory = hasOlderHistory, allowAutoFold = follow.following)
             }.also { previous.layout = it }
         }
     }

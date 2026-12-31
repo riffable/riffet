@@ -146,7 +146,9 @@ internal fun layoutTimeline(
     folds: ProcessFolds,
     plan: TimelinePlan?,
     hasOlderHistory: Boolean = false,
+    allowAutoFold: Boolean = true,
 ): TimelineLayout {
+    folds.syncAutoFold(allowAutoFold)
     val entries = ArrayList<TimelineEntry>(rows.size * 2)
     val rowStart = IntArray(rows.size)
     val seen = HashSet<String>(rows.size * 2)
@@ -275,26 +277,47 @@ internal fun joinsToolRun(item: TimelineItem): Boolean =
     isToolRunItem(item) || (item is TimelineItem.Thought && item.channel == ReasoningChannel.THINKING)
 
 /**
- * Which turns are open, kept per process row and outliving the row's own composition — the header
- * is a lazy item now, so state remembered inside it would be lost the moment it scrolls away.
+ * Which turns and tool runs are open, kept per visit and outliving lazy item composition.
  *
  * A block stays open until it may fold itself (`TimelineRow.Process.canAutoFold`, the web's rule):
  * running, stopped, steered, failed or unknown turns, unfinished tools and work with no answer stay
  * open. Only the reader's explicit choice is remembered; everything else follows the grouping.
+ *
+ * While the reader is browsing off-tail (`layoutTimeline(..., allowAutoFold = false)`), automatic
+ * collapses of blocks that were already rendered open are deferred so turn completion or a trailing
+ * narration never collapses dozens of rows above the reader's viewport. Deferred folds release as
+ * soon as the reader returns to following (`allowAutoFold = true`).
  */
 @Stable
 internal class ProcessFolds {
     private val choices = HashMap<String, Boolean>()
+    private val seenOpen = HashSet<String>()
+    private var autoFoldAllowed: Boolean = true
 
     /** Bumped on every manual toggle so a layout keyed on it is rebuilt. */
     var version by mutableIntStateOf(0)
         private set
 
-    fun open(key: String, default: Boolean): Boolean = choices[key] ?: default
+    internal fun syncAutoFold(allowed: Boolean) {
+        autoFoldAllowed = allowed
+    }
+
+    fun open(key: String, default: Boolean): Boolean {
+        choices[key]?.let { return it }
+        if (default) {
+            seenOpen.add(key)
+            return true
+        }
+        if (!autoFoldAllowed && key in seenOpen) {
+            return true
+        }
+        return false
+    }
 
     fun isOpen(row: TimelineRow.Process): Boolean = open(row.key, !row.canAutoFold)
 
     fun setOpen(key: String, value: Boolean) {
+        if (value) seenOpen.add(key)
         if (choices.put(key, value) != value) version += 1
     }
 
@@ -311,7 +334,8 @@ internal fun TimelineEntry.anchorItemKeys(): List<String> = when (this) {
         is TimelineRow.Process -> r.items.map { it.key }
     }
     // Only claim child keys while collapsed; when open, ProcessChild / ToolRun / ProcessFooter own their own keys.
-    is TimelineEntry.ProcessHeader -> if (open) emptyList() else listOfNotNull(row.items.lastOrNull()?.key, row.items.firstOrNull()?.key)
+    // Claim every child item (not just first/last) so reading anywhere inside a collapsed turn anchors to its header.
+    is TimelineEntry.ProcessHeader -> if (open) emptyList() else row.items.map { it.key }
     is TimelineEntry.ProcessChild -> if (merged != null && !mergedOpen) merged.items.map { it.key } else listOf(item.key)
     is TimelineEntry.ToolRun -> if (open) emptyList() else plan.items.map { it.key }
     is TimelineEntry.ProcessFooter -> listOfNotNull(row.items.lastOrNull()?.key)
