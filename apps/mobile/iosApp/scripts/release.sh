@@ -85,6 +85,31 @@ fi
 
 if [[ "$SKIP_ARCHIVE" -eq 0 ]]; then
   xcodegen generate --quiet
+  if [[ -z "${RIFFET_EXTENSIONS_FRAMEWORK:-}" ]]; then
+    # XcodeGen still emits an Embed Frameworks phase for the empty optional framework variable.
+    # Xcode then copies the iosApp source directory into the app and fails with a path-too-long error.
+    python3 - "$IOS/Riffet.xcodeproj/project.pbxproj" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+text = path.read_text()
+match = re.search(r'^\t\t([0-9A-F]{24}) /\* Embed Frameworks \*/ = \{\n', text, re.M)
+if match:
+    phase_id = match.group(1)
+    start = match.start()
+    end_marker = '\n\t\t};'
+    end = text.find(end_marker, match.end())
+    if end >= 0:
+        end += len(end_marker)
+        block = text[start:end]
+        if '${RIFFET_EXTENSIONS_FRAMEWORK}' in block:
+            text = text[:start] + text[end + 1:]
+            text = text.replace(f'\t\t\t\t{phase_id} /* Embed Frameworks */,\n', '')
+            path.write_text(text)
+PY
+  fi
   rm -rf "$ARCHIVE"
 
   sign_flags=()
