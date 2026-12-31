@@ -13,7 +13,7 @@ import { normalizeNativeModelSelection } from './model-catalog.js';
 import type { CursorParameterizedModel } from './model-parameters.js';
 import { MODEL_ID } from './model-list.js';
 import { Transcript, visible } from './transcript.js';
-import { cursorLiveChain, cursorLiveTurnIs, type CursorLive } from './live.js';
+import { cursorLiveChain, cursorLiveOpen, cursorLiveTurnIs, type CursorLive } from './live.js';
 import {
   Watch, SCAN_INTERVAL_MS, LEFT_WATCH_MS, PASSIVE_POLL_MS, IDLE_WATCH_POLL_MS, IDLE_WATCH_AFTER_MS,
   STATE_SWEEP_MS, stateForPhase, jobPayload, latestTranscriptActivity, type Listener, type ParentTranscriptBatch,
@@ -146,8 +146,8 @@ export class NativeService {
       if (watchChatId !== chatId) continue;
       watch.metrics.observeLiveStep(step);
       watch.lastBusyAt = Date.now();
-      // A run's end (or broken stream) is news for the turn even though its step is sealed.
-      if (!step.sealed || step.ended !== undefined || step.broken !== undefined) this.scheduleWatchTick(watch);
+      // A run's start (open stream before its first delta), end, or broken stream is news even while sealed.
+      if (!step.sealed || cursorLiveOpen(step) || step.ended !== undefined || step.broken !== undefined) this.scheduleWatchTick(watch);
       if (!step.sealed && step.turn && this.turns.stoppedStep(watch.sessionId) !== step.step) {
         this.turnObserver?.requestStarted?.(watch.sessionId, chatId, liveStoreTurn(step, watch.chat), false);
       }

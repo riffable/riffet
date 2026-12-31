@@ -198,7 +198,9 @@ class Live {
     }
     this.info = info;
     for (const terminal of this.terminals.values()) this.captureUsage(terminal);
-    if (!this.closed && (this.parts.length || info.prompt)) this.flush();
+    // Flush as soon as the stream's conversation is known, even for promptless internal turns
+    // (such as background task completion notifications) that have not streamed a delta yet.
+    if (!this.closed) this.flush();
   }
 
   /** `AgentServerMessage`: 1 interaction_update, 3 conversation_checkpoint_update. */
@@ -308,7 +310,7 @@ class Live {
     clearTimeout(this.timer);
     this.timer = undefined;
     const conversation = this.info?.conversation;
-    if (!conversation || (!this.parts.length && !this.info.prompt)) return;
+    if (!conversation) return;
     // A retried run takes the conversation over; the one it replaced must not write over it on its way out.
     if ((owners.get(conversation)?.order ?? 0) > this.order) return;
     owners.set(conversation, this);

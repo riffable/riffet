@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CURSOR_LIVE_TAP, CursorLive } from './live.js';
+import { CURSOR_LIVE_TAP, CursorLive, cursorLiveOpen } from './live.js';
 
 // The Cursor agent stream as the CLI's live tap reads it: a fake CLI (`index.js`, with the launcher's
 // CURSOR_INVOKED_AS) talks Connect to a local server, over HTTP/2 and over the HTTP/1.1 split.
@@ -39,6 +39,8 @@ const CHECKPOINT = field(3, Buffer.from([0x0a, 0]));
 const TURN_ENDED = update(14, Buffer.alloc(0));
 const runRequest = (conversation: string, run: string, prompt: string) =>
   field(1, Buffer.concat([field(2, field(1, field(1, str(1, prompt)))), str(5, conversation), field(9, str(1, 'example-model')), str(25, run)]));
+const promptlessRunRequest = (conversation: string, run: string) =>
+  field(1, Buffer.concat([field(2, field(12, Buffer.from([0x0a, 0x00]))), str(5, conversation), field(9, str(1, 'example-model')), str(25, run)]));
 
 const CLI = String.raw`
 const http = require('node:http'), http2 = require('node:http2'), zlib = require('node:zlib');
@@ -333,4 +335,52 @@ describe('Cursor live tap', () => {
     child.stdin.end();
     expect(await exited).toBe(0);
   });
+
+  for (const mode of ['h1', 'h2'] as const) {
+    it(`publishes a promptless internal turn over ${mode === 'h1' ? 'RunSSE + BidiAppend' : 'HTTP/2 Run'} before any delta arrives`, async () => {
+      const root = mkdtempSync(join(tmpdir(), 'cursor-live-bg-'));
+      cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+      const dir = join(root, 'live'), cli = join(root, 'cli'), liveReader = new CursorLive(dir);
+      cleanup.push(() => liveReader.close());
+      mkdirSync(dir); mkdirSync(cli);
+      writeFileSync(join(cli, 'index.js'), CLI);
+      const conversation = mode === 'h1' ? 'chat-bg-h1' : 'chat-bg-h2';
+      const { server, resume } = scripted(mode, [], [envelope(TURN_ENDED), END]);
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+      const port = (server.address() as AddressInfo).port;
+      const child = spawn(process.execPath, [join(cli, 'index.js'), mode, String(port), conversation], {
+        env: {
+          ...process.env, CURSOR_INVOKED_AS: 'agent', RIFFET_CURSOR_LIVE: dir,
+          RIFFET_CURSOR_USAGE: liveReader.usageDir,
+          NODE_OPTIONS: `--require "${CURSOR_LIVE_TAP}"`,
+          RUN_REQUEST: promptlessRunRequest(conversation, 'bg-run-1').toString('base64'),
+        },
+        stdio: ['pipe', 'pipe', 'inherit'],
+      });
+      cleanup.push(() => child.kill());
+      const exited = new Promise<number | null>(resolve => child.once('exit', resolve));
+
+      const open = await until(() => liveReader.read(conversation));
+      expect(open).toMatchObject({
+        turn: mode === 'h1' ? 'turn-1' : 'bg-run-1',
+        run: 'bg-run-1',
+        sealed: true,
+        turnEnds: true,
+        parts: [],
+      });
+      expect(open.prompt).toBeUndefined();
+      expect(cursorLiveOpen(open)).toBe(true);
+
+      resume();
+      const ended = await until(() => {
+        const value = liveReader.read(conversation);
+        return value?.ended !== undefined ? value : undefined;
+      });
+      expect(cursorLiveOpen(ended)).toBe(false);
+      expect(ended.broken).toBeUndefined();
+
+      child.stdin.end();
+      expect(await exited).toBe(0);
+    });
+  }
 });

@@ -92,6 +92,7 @@ function durableView(deps: ActorObservationDeps, sessionId: string): DurableView
     getSession: id => store.getSession(id),
     hasDriverSend: () => deps.adapter.hasDriverSend(),
     providerStatus: id => deps.native.status(id),
+    providerHold: id => deps.native.dispatchHold?.(store.getSession(id)),
     getRun: id => store.getRun(id),
     findRunByCommand: (session, commandId) => store.findRunByCommand(session, commandId),
     findRunByNativeMessage: (session, nativeMessageId) => store.findRunByNativeMessage(session, nativeMessageId),

@@ -173,9 +173,14 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
   };
   const idle = effectiveFooter && !subview && effectiveParsedPhase === 'idle' && status.phase === 'idle'
     && watch.chat === chat && chat?.rootId === root;
+  const hasFollowUpHold = Boolean(
+    surface?.controls.followUps
+    || surface?.followUpTray.kind === 'present'
+    || (surface?.reading.keyboard === 'main_composer' && surface.followUpTray.kind === 'unknown'),
+  );
   const dispatchHold = status.phase === 'attention' || interaction || login || feedback || (info.ownerId && subview)
     ? 'attention'
-    : status.phase === 'busy' || surface?.controls.followUps ? 'turn_running'
+    : status.phase === 'busy' || hasFollowUpHold ? 'turn_running'
     : surfaceEscalated ? 'attention'
     : monitorUnknown ? 'turn_running'
     : status.phase === 'idle' && context.turns.hasOpenTurn(session, liveStep && context.turns.activeLiveTurn(session, liveStep)) ? 'turn_running'

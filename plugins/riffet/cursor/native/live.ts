@@ -86,7 +86,7 @@ function parse(value: unknown): (CursorLiveStep & { pid: number }) | undefined {
     || (value.requestedModel !== undefined && typeof value.requestedModel !== 'string')) return undefined;
   const parts = value.parts.filter((part): part is CursorLiveStep['parts'][number] =>
     isRecord(part) && (part.type === 'reasoning' || part.type === 'text') && typeof part.text === 'string' && part.text.length > 0);
-  if (!parts.length && !(typeof value.prompt === 'string' && value.prompt)) return undefined;
+  if (!parts.length && !(typeof value.prompt === 'string' && value.prompt) && value.turnEnds !== true) return undefined;
   const firstDeltaAt = typeof value.firstDeltaAt === 'number' && Number.isFinite(value.firstDeltaAt) && value.firstDeltaAt > 0 ? value.firstDeltaAt : undefined;
   const lastDeltaAt = typeof value.lastDeltaAt === 'number' && Number.isFinite(value.lastDeltaAt) && value.lastDeltaAt > 0 ? value.lastDeltaAt : undefined;
   const instant = (at: unknown) => typeof at === 'number' && Number.isFinite(at) && at > 0 ? at : undefined;

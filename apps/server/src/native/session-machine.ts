@@ -49,6 +49,8 @@ export interface DurableView {
   hasDriverSend(): boolean;
   /** The provider's status now; throws as the provider's read does. */
   providerStatus(sessionId: string): NativeStatus;
+  /** The provider's synchronous input hold now, when the backend reports one. */
+  providerHold?(sessionId: string): 'attention' | 'turn_running' | null | undefined;
   getRun(id: string): Run;
   findRunByCommand(sessionId: string, commandId: string): Run | undefined;
   findRunByNativeMessage(sessionId: string, nativeMessageId: string): Run | undefined;
@@ -697,10 +699,12 @@ function deliveryCheck(c: Ctx, event: Extract<MachineEvent, { type: 'delivery_ch
   const linkedProtocol = c.view.hasDriverSend() && run.native.nativeSessionId
     && run.native.nativeSessionId === session.nativeSessionId
     && run.native.backendId === session.backendId;
-  const status = linkedProtocol || (terminal && terminal.state !== 'exited')
-    ? c.view.providerStatus(run.sessionId) : undefined;
+  const liveProvider = linkedProtocol || Boolean(terminal && terminal.state !== 'exited');
+  const status = liveProvider ? c.view.providerStatus(run.sessionId) : undefined;
+  const hold = liveProvider ? c.view.providerHold?.(run.sessionId) : undefined;
   const unacceptedSteer = steerRun(run, 'native/session-machine.deliveryCheck.steer') && !run.native.timings?.providerAcceptedAt;
-  if (!unacceptedSteer && (status?.phase === 'busy' || status?.phase === 'attention')) return;
+  const heldIdle = status?.phase === 'idle' && (hold === 'turn_running' || hold === 'attention');
+  if (!unacceptedSteer && (status?.phase === 'busy' || status?.phase === 'attention' || heldIdle)) return;
   c.ledger.apply(run.id, { type: 'unconfirmed', cause: 'no_receipt' }, { delivery: 'uncertain', stage: 'confirmation',
     diagnostic: { code: 'NATIVE_RECEIPT_TIMEOUT', message: 'The provider receipt did not arrive within the confirmation window', stage: 'confirmation', at: new Date(c.clock.now()).toISOString() },
   }, { state: 'interrupted', ...runFailure('RUN_DELIVERY_UNCONFIRMED') });

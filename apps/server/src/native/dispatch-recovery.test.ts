@@ -960,4 +960,35 @@ describe('NativeDispatcher recovery, observation and delivery blockages', () => 
       expect(store.getRun(queued.id).native?.delivery).toBe('queued');
     } finally { await send.close(); store.close(); }
   });
+
+  it.each(['turn_running', 'attention'] as const)('does not time out an input_sent run while idle status carries a %s dispatchHold, and times out once the hold clears', async activeHold => {
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const created = createSession();
+    const session = store.updateSession(created.id, { terminalId: `terminal-${created.id}` });
+    let hold: 'attention' | 'turn_running' | null = activeHold;
+    const native = Object.assign(new FakeNative(store), { dispatchHold: () => hold });
+    native.setStatus(session.id, { phase: 'idle' });
+    const run = accept(session.id, 'held-confirmation', 'queued in cli tray');
+    seedDeliveredRun(store, session, run.id, 'input_sent', {
+      receipt: false,
+      epoch: 8,
+      timings: { dispatchAt: nowForTest() - 600, inputSentAt: nowForTest() - 500 },
+    });
+    const send = new NativeDispatcher(store, native, makeRuntime(), workspace as never, { confirmationMs: 40, intervalMs: 20 });
+    try {
+      send.kick(session.id);
+      await new Promise(resolve => setTimeout(resolve, 100));
+      expect(store.getRun(run.id)).toMatchObject({
+        state: 'queued',
+        native: { delivery: 'input_sent', stage: 'confirmation' },
+      });
+
+      hold = null;
+      await until(() => store.getRun(run.id).native?.delivery === 'uncertain', 'times out once dispatchHold clears');
+      expect(store.getRun(run.id)).toMatchObject({
+        state: 'interrupted',
+        native: { delivery: 'uncertain', stage: 'confirmation', diagnostic: { code: 'NATIVE_RECEIPT_TIMEOUT' } },
+      });
+    } finally { await send.close(); store.close(); }
+  });
 });

@@ -556,6 +556,26 @@ describe('CursorBackend.dispatchHold', () => {
     expect(watch.surfaceDirty).toBe(true);
     watch.ticking = false;
   });
+
+  it('treats a promptless open live stream (such as a background completion turn) as busy and blocks premature delivery', async () => {
+    const cli = new FakeCursorCli();
+    const step: CursorLiveStep = {
+      turn: 'bg-turn-1', at: new Date().toISOString(), step: 'bg-req-1:0', sealed: true, turnEnds: true, parts: [],
+    };
+    const live = { read: () => step } as unknown as CursorLive;
+    const { service, session, host } = harness(cli, { live, pollMs: 60_000 });
+    session.nativeSessionId = 'chat-1';
+    const backend = new CursorBackend({ stateDir: '' });
+    Object.assign(backend, { built: { native: service } });
+    const context = { session, project, profile: { id: 'default', name: 'Cursor CLI', config: {} } };
+
+    await service.refreshStatus(session.id);
+    expect(service.status(session.id).phase).toBe('busy');
+    expect(backend.dispatchHold(host, context)).toBe('turn_running');
+    await expect(service.deliver(session, 'do not paste into background turn', () => undefined))
+      .rejects.toMatchObject({ code: 'CLI_BUSY' });
+    expect(cli.sent).toEqual([]);
+  });
 });
 
 describe('NativeService.interrupt', () => {
