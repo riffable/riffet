@@ -22,27 +22,40 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImagePainter
+import io.ktor.http.encodeURLPathPart
 import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.Attachment
+import riffet.contracts.IMAGE_DISPLAY_EDGE_PX_PHONE
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.gesture.riffetHorizontalScroll
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
+import riffet.ui.platform.LocalImageScope
+import riffet.ui.platform.RiffetImageAuth
+import riffet.ui.platform.rememberRiffetPainter
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.timeline.AttachmentFileCard
+import riffet.ui.timeline.imageUrlWithEdge
 import riffet_mobile.shared.generated.resources.Res
 import riffet_mobile.shared.generated.resources.composer_attachment_upload_failed
 import riffet_mobile.shared.generated.resources.composer_remove_attachment
@@ -135,11 +148,9 @@ internal fun AttachmentChips(
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             } else {
-                                Icon(
-                                    imageVector = RiffetIcons.Image,
-                                    contentDescription = attachment.name,
-                                    tint = colors.fg3,
-                                    modifier = Modifier.size(metrics.iconSize),
+                                ComposerRemoteThumbnail(
+                                    attachmentId = attachment.id,
+                                    name = attachment.name,
                                 )
                             }
                         }
@@ -194,5 +205,46 @@ internal fun AttachmentChips(
                 }
             }
         }
+    }
+}
+
+/**
+ * Fallback thumbnail for restored drafts whose in-memory local [ImageBitmap] is gone:
+ * fetches the uploaded attachment preview at the 64dp cropped tile resolution via Coil.
+ */
+@Composable
+private fun ComposerRemoteThumbnail(
+    attachmentId: String,
+    name: String,
+) {
+    val colors = LocalRiffetColors.current
+    val metrics = LocalInterfaceStyle.current.metrics
+    val scope = LocalImageScope.current
+    val tilePx = with(LocalDensity.current) { ComposerImageTileSize.roundToPx().coerceAtLeast(1) }
+    var base by remember(scope) { mutableStateOf(RiffetImageAuth.knownBaseUrl()) }
+    LaunchedEffect(scope) {
+        if (base.isNullOrBlank()) base = runCatching { RiffetImageAuth.baseUrl() }.getOrNull()
+    }
+    val url = remember(base, attachmentId) {
+        val origin = base?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: return@remember null
+        val path = RiffetImageAuth.resolvePath("/api/attachments/${attachmentId.encodeURLPathPart()}")
+        imageUrlWithEdge("$origin$path", IMAGE_DISPLAY_EDGE_PX_PHONE)
+    }
+    val painter = rememberRiffetPainter(url, tilePx, tilePx, crop = true, preview = true)
+    val state by painter.state.collectAsState()
+    if (state.painter != null && state !is AsyncImagePainter.State.Error) {
+        Image(
+            painter = painter,
+            contentDescription = name,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+    } else {
+        Icon(
+            imageVector = RiffetIcons.Image,
+            contentDescription = name,
+            tint = colors.fg3,
+            modifier = Modifier.size(metrics.iconSize),
+        )
     }
 }

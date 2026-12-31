@@ -838,7 +838,8 @@ private struct ComposerThumbnail: View {
         .task(id: attachmentID) {
             guard shown == nil, let url = workbench.resources.attachmentURL(attachmentID),
                   let data = try? await workbench.resources.data(for: url) else { return }
-            let decoded = await Task.detached(priority: .userInitiated) { ConversationImageDecoder.decode(data, maximumPixelSize: 192) }.value
+            // 64pt @3x = 192px short edge; 440px long-edge budget keeps tall 9:20 screenshots 1:1 sharp under scaledToFill.
+            let decoded = await Task.detached(priority: .userInitiated) { ConversationImageDecoder.decode(data, maximumPixelSize: 440) }.value
             if let decoded { ConversationLayoutMemo.shared.store(decoded, for: key); image = decoded }
         }
         .sheet(isPresented: $preview) {

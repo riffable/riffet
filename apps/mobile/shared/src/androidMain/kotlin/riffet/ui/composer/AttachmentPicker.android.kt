@@ -3,6 +3,8 @@ package riffet.ui.composer
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -25,6 +27,7 @@ import riffet.contracts.FILE_BUDGET_ATTACHMENT_BYTES
 import riffet.shared.R
 import riffet.shared.AppLanguages
 import riffet.shared.RiffetAndroid
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import kotlin.math.max
@@ -241,33 +244,35 @@ private fun downscaleImage(raw: ByteArray, mimeType: String, thumbnailEdge: Int?
     val decoded = runCatching {
         BitmapFactory.decodeByteArray(raw, 0, raw.size, BitmapFactory.Options().apply { inSampleSize = sample })
     }.getOrNull() ?: return null
+    val upright = applyExifOrientation(decoded, raw)
 
-    val longEdge = max(decoded.width, decoded.height)
+    val longEdge = max(upright.width, upright.height)
     fun fit(edge: Int): Bitmap {
-        if (longEdge <= edge) return decoded
+        if (longEdge <= edge) return upright
         val ratio = edge.toFloat() / longEdge
         return Bitmap.createScaledBitmap(
-            decoded,
-            (decoded.width * ratio).roundToInt().coerceAtLeast(1),
-            (decoded.height * ratio).roundToInt().coerceAtLeast(1),
-            true,
-        )
-    }
-    fun fitThumbnail(edge: Int): Bitmap {
-        // The composer tile is a square with ContentScale.Crop, so size by the short edge (capped on
-        // the long edge for extreme panoramas/scrolling screenshots) to avoid upscaling tall images.
-        val shortEdge = min(decoded.width, decoded.height)
-        if (shortEdge <= edge) return decoded
-        val ratio = minOf(edge.toFloat() / shortEdge, (edge * 4).toFloat() / longEdge)
-        if (ratio >= 1f) return decoded
-        return Bitmap.createScaledBitmap(
-            decoded,
-            (decoded.width * ratio).roundToInt().coerceAtLeast(1),
-            (decoded.height * ratio).roundToInt().coerceAtLeast(1),
+            upright,
+            (upright.width * ratio).roundToInt().coerceAtLeast(1),
+            (upright.height * ratio).roundToInt().coerceAtLeast(1),
             true,
         )
     }
     val scaled = fit(MAX_UPLOAD_EDGE)
+    fun fitThumbnail(edge: Int): Bitmap {
+        // The composer tile is a square with ContentScale.Crop, so size by the short edge (capped on
+        // the long edge for extreme panoramas/scrolling screenshots) to avoid upscaling tall images.
+        val shortEdge = min(scaled.width, scaled.height)
+        val scaledLong = max(scaled.width, scaled.height)
+        if (shortEdge <= edge && scaledLong <= edge * 4) return scaled
+        val ratio = minOf(edge.toFloat() / shortEdge, (edge * 4).toFloat() / scaledLong)
+        if (ratio >= 1f) return scaled
+        return Bitmap.createScaledBitmap(
+            scaled,
+            (scaled.width * ratio).roundToInt().coerceAtLeast(1),
+            (scaled.height * ratio).roundToInt().coerceAtLeast(1),
+            true,
+        )
+    }
 
     val output = ByteArrayOutputStream()
     // PNG keeps transparency for screenshots; everything else becomes JPEG, which is where the
@@ -282,6 +287,28 @@ private fun downscaleImage(raw: ByteArray, mimeType: String, thumbnailEdge: Int?
         // Match the 64dp square composer tile at native pixel density while keeping batches bounded.
         thumbnail = thumbnailEdge?.let { fitThumbnail(it).asImageBitmap() },
     )
+}
+
+/** Re-encoding strips EXIF metadata, so bake camera orientation into pixels before scaling/uploading. */
+private fun applyExifOrientation(bitmap: Bitmap, raw: ByteArray): Bitmap {
+    val orientation = runCatching {
+        ByteArrayInputStream(raw).use {
+            ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        }
+    }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
+    val matrix = Matrix().apply {
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> { postRotate(90f); postScale(-1f, 1f) }
+            ExifInterface.ORIENTATION_TRANSVERSE -> { postRotate(270f); postScale(-1f, 1f) }
+            else -> return bitmap
+        }
+    }
+    return runCatching { Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true) }.getOrDefault(bitmap)
 }
 
 actual suspend fun readClipboardAttachments(): List<PickedAttachment> {
