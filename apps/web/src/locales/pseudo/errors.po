@@ -1193,6 +1193,21 @@ msgid "error.FRAME_TOO_LARGE"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.GATE_BACKEND_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.GATE_START_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.GATE_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
 msgid "error.GH_OPERATION_FAILED"
 msgstr ""
@@ -2434,6 +2449,11 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
+msgid "error.LINK_GATE_MISCONFIGURED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
 msgid "error.LINK_INBOUND_DISABLED"
 msgstr ""
 
@@ -2450,6 +2470,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
 msgid "error.LINK_LOOPBACK_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.LINK_LOOPBACK_UNSUPPORTED"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -2485,6 +2510,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
 msgid "error.LINK_RESPONSE_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.LINK_REVOKED"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -2695,6 +2725,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.MUX_SOCKET_PATH_TOO_LONG"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.MUX_START_FAILED"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -3919,6 +3954,16 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/terminal.json
+msgid "error.REMOTE_SHELL_GONE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.REMOTE_SHELL_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
 msgid "error.REMOTE_SPAWN_FAILED"
 msgstr ""
 
@@ -4130,6 +4175,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.SESSION_DELETING"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.SESSION_FORBIDDEN"
 msgstr ""
 
 #. js-lingui-explicit-id

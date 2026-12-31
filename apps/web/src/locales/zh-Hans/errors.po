@@ -1193,6 +1193,21 @@ msgid "error.FRAME_TOO_LARGE"
 msgstr "内容超过单次传输上限"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.GATE_BACKEND_UNAVAILABLE"
+msgstr "Riffet 服务尚未启动，Gate 暂时无法连接"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.GATE_START_FAILED"
+msgstr "Gate 启动失败，请检查服务状态后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.GATE_UNAVAILABLE"
+msgstr "这台服务器未安装 riffet-gate，无法使用 Gate 连接"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
 msgid "error.GH_OPERATION_FAILED"
 msgstr "{message}"
@@ -2434,6 +2449,11 @@ msgstr "这项操作不能通过互联完成，请打开对方的网页"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
+msgid "error.LINK_GATE_MISCONFIGURED"
+msgstr "Gate 互联配置不完整，请重新生成链接串"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
 msgid "error.LINK_INBOUND_DISABLED"
 msgstr "对方未允许这台服务器操作它"
 
@@ -2451,6 +2471,11 @@ msgstr "连接未加密，链接串可能被截获。请在本机网页、HTTPS 
 #: ../../i18n/errors/links.json
 msgid "error.LINK_LOOPBACK_FAILED"
 msgstr "经互联连接对方的本地服务失败，请确认该服务正在运行"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.LINK_LOOPBACK_UNSUPPORTED"
+msgstr "对方服务器不支持本地端口转发，请升级后重试"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
@@ -2486,6 +2511,11 @@ msgstr "对方已断开互联"
 #: ../../i18n/errors/links.json
 msgid "error.LINK_RESPONSE_TOO_LARGE"
 msgstr "互联返回的内容超出大小上限"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.LINK_REVOKED"
+msgstr "互联已撤销，或对方服务器正在关闭"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
@@ -2696,6 +2726,11 @@ msgstr "找不到终端服务的连接文件，请检查服务状态。"
 #: ../../i18n/errors/native.json
 msgid "error.MUX_SOCKET_PATH_TOO_LONG"
 msgstr "终端服务的连接路径过长，请缩短服务器数据目录路径。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.MUX_START_FAILED"
+msgstr "远端终端守护进程启动失败，请检查远端服务器"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -3919,6 +3954,16 @@ msgstr "远端交互式终端不可用，需要 Unix 上的 riffet-mux"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/terminal.json
+msgid "error.REMOTE_SHELL_GONE"
+msgstr "远端终端连接已断开，请重新打开"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.REMOTE_SHELL_NOT_FOUND"
+msgstr "找不到这条远端终端会话"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
 msgid "error.REMOTE_SPAWN_FAILED"
 msgstr "远端命令启动失败，请检查远端服务器后重试"
 
@@ -4131,6 +4176,11 @@ msgstr "会话已删除"
 #: ../../i18n/errors/sessions.json
 msgid "error.SESSION_DELETING"
 msgstr "会话正在删除"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.SESSION_FORBIDDEN"
+msgstr "当前客户端无权查看这个会话"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json

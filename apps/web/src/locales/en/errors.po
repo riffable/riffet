@@ -1193,6 +1193,21 @@ msgid "error.FRAME_TOO_LARGE"
 msgstr "The content exceeds the transfer limit"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.GATE_BACKEND_UNAVAILABLE"
+msgstr "The Riffet server is not listening yet, so Gate cannot connect"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.GATE_START_FAILED"
+msgstr "Gate failed to start; check the server and try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.GATE_UNAVAILABLE"
+msgstr "riffet-gate is not installed on this server, so Gate connections are unavailable"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
 msgid "error.GH_OPERATION_FAILED"
 msgstr "{message}"
@@ -2434,6 +2449,11 @@ msgstr "This can't be done through a server link; open the other server's own pa
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
+msgid "error.LINK_GATE_MISCONFIGURED"
+msgstr "The Gate link configuration is incomplete; create a new link string"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
 msgid "error.LINK_INBOUND_DISABLED"
 msgstr "The other server doesn't let this one operate it"
 
@@ -2451,6 +2471,11 @@ msgstr "This connection isn't encrypted, so the link string could be intercepted
 #: ../../i18n/errors/links.json
 msgid "error.LINK_LOOPBACK_FAILED"
 msgstr "Couldn't reach the peer's local service through the link; make sure it's running"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.LINK_LOOPBACK_UNSUPPORTED"
+msgstr "The linked server doesn't support loopback port forwarding; upgrade it and try again"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
@@ -2486,6 +2511,11 @@ msgstr "The other server ended the link"
 #: ../../i18n/errors/links.json
 msgid "error.LINK_RESPONSE_TOO_LARGE"
 msgstr "The linked server's response exceeds the size limit"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.LINK_REVOKED"
+msgstr "The link was revoked or the peer server is shutting down"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
@@ -2696,6 +2726,11 @@ msgstr "The terminal socket is missing. Check the terminal service."
 #: ../../i18n/errors/native.json
 msgid "error.MUX_SOCKET_PATH_TOO_LONG"
 msgstr "The terminal socket path is too long. Use a shorter server data path."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.MUX_START_FAILED"
+msgstr "The remote terminal daemon failed to start; check the linked server"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -3919,6 +3954,16 @@ msgstr "Interactive remote terminals require riffet-mux on Unix"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/terminal.json
+msgid "error.REMOTE_SHELL_GONE"
+msgstr "The remote terminal connection is no longer reachable; reopen it"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.REMOTE_SHELL_NOT_FOUND"
+msgstr "No such remote shell session"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
 msgid "error.REMOTE_SPAWN_FAILED"
 msgstr "The remote command failed to start; check the remote server and try again"
 
@@ -4131,6 +4176,11 @@ msgstr "This conversation was deleted"
 #: ../../i18n/errors/sessions.json
 msgid "error.SESSION_DELETING"
 msgstr "This conversation is being deleted"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.SESSION_FORBIDDEN"
+msgstr "This client can't view this conversation"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json

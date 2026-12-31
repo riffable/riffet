@@ -25,5 +25,11 @@
   "LINK_CONTROL_UNKNOWN": { "zh": "当前版本不支持这个互联控制请求", "en": "This link control request isn't supported by this version" },
   "LINK_INCOMPATIBLE": { "zh": "对方运行的 Riffet 协议版本不兼容，请升级后再互联", "en": "The other server runs an incompatible Riffet version; upgrade before linking" },
   "LINK_LOOPBACK_FAILED": { "zh": "经互联连接对方的本地服务失败，请确认该服务正在运行", "en": "Couldn't reach the peer's local service through the link; make sure it's running" },
+  "LINK_LOOPBACK_UNSUPPORTED": { "zh": "对方服务器不支持本地端口转发，请升级后重试", "en": "The linked server doesn't support loopback port forwarding; upgrade it and try again" },
+  "LINK_REVOKED": { "zh": "互联已撤销，或对方服务器正在关闭", "en": "The link was revoked or the peer server is shutting down" },
+  "LINK_GATE_MISCONFIGURED": { "zh": "Gate 互联配置不完整，请重新生成链接串", "en": "The Gate link configuration is incomplete; create a new link string" },
+  "GATE_UNAVAILABLE": { "zh": "这台服务器未安装 riffet-gate，无法使用 Gate 连接", "en": "riffet-gate is not installed on this server, so Gate connections are unavailable" },
+  "GATE_BACKEND_UNAVAILABLE": { "zh": "Riffet 服务尚未启动，Gate 暂时无法连接", "en": "The Riffet server is not listening yet, so Gate cannot connect" },
+  "GATE_START_FAILED": { "zh": "Gate 启动失败，请检查服务状态后重试", "en": "Gate failed to start; check the server and try again" },
   "LINK_RESPONSE_TOO_LARGE": { "zh": "互联返回的内容超出大小上限", "en": "The linked server's response exceeds the size limit" }
 }

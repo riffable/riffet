@@ -356,6 +356,10 @@
     "zh": "运行状态异常，请稍后重试",
     "en": "The run is in an unexpected state; try again shortly"
   },
+  "SESSION_FORBIDDEN": {
+    "zh": "当前客户端无权查看这个会话",
+    "en": "This client can't view this conversation"
+  },
   "TURN_NOT_FOUND": {
     "zh": "找不到对应的回合",
     "en": "The turn was not found"
