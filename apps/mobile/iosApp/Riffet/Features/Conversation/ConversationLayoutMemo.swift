@@ -460,7 +460,7 @@ struct ConversationUserAttachments: View {
                             if let tileSize {
                                 let tileShape = RoundedRectangle(cornerRadius: RiffetMetrics.controlRadius, style: .continuous)
                                 ZStack {
-                                    tileShape.strokeBorder(palette.line.opacity(0.6), lineWidth: 1)
+                                    tileShape.strokeBorder(palette.line, lineWidth: 0.5)
                                         .allowsHitTesting(false)
                                     if isOverflowTile {
                                         Button { showAllImages = true } label: {
@@ -511,10 +511,10 @@ struct ConversationUserAttachments: View {
                 let label = (attachment.name == id ? known?.name : nil) ?? attachment.name
                 let size = conversationPixelSize(attachment.width?.doubleValue, attachment.height?.doubleValue)
                     ?? conversationPixelSize(known?.width?.doubleValue, known?.height?.doubleValue)
-                ConversationImage(workbench: workbench, projectID: projectID, source: "", label: label, attachmentID: id, pixelSize: size, trailing: true, maxHeight: Self.singleLongEdge, maxWidth: Self.singleLongEdge, tileSize: tileSize)
+                ConversationImage(workbench: workbench, projectID: projectID, source: "", label: label, attachmentID: id, pixelSize: size, trailing: true, maxHeight: Self.singleLongEdge, maxWidth: Self.singleLongEdge, tileSize: tileSize, outlined: tileSize == nil)
             }
         } else if let path = attachment.path {
-            ConversationImage(workbench: workbench, projectID: projectID, source: path, label: attachment.name, pixelSize: conversationPixelSize(attachment.width?.doubleValue, attachment.height?.doubleValue), trailing: true, maxHeight: Self.singleLongEdge, maxWidth: Self.singleLongEdge, tileSize: tileSize)
+            ConversationImage(workbench: workbench, projectID: projectID, source: path, label: attachment.name, pixelSize: conversationPixelSize(attachment.width?.doubleValue, attachment.height?.doubleValue), trailing: true, maxHeight: Self.singleLongEdge, maxWidth: Self.singleLongEdge, tileSize: tileSize, outlined: tileSize == nil)
         }
     }
 

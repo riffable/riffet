@@ -124,7 +124,7 @@ internal fun AttachmentChips(
                                 .fillMaxSize()
                                 .clip(imageShape)
                                 .background(surfaces.card)
-                                .border(1.dp, colors.line, imageShape),
+                                .border(metrics.hairlineWidth / 2, colors.line, imageShape),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (thumbnail != null) {

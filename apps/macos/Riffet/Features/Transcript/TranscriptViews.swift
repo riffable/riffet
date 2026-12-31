@@ -1412,8 +1412,8 @@ final class ImageFragmentView: FragmentView, NSDraggingSource, HoverTarget {
         layer.contentsGravity = spec.crop ? .resizeAspectFill : .resizeAspect
         layer.contents = shown
         layer.backgroundColor = shown == nil ? style.blockFill.cgColor : nil
-        layer.borderWidth = shown == nil ? 0 : 1
-        layer.borderColor = style.color(\.lineSoft).cgColor
+        layer.borderWidth = shown == nil ? 0 : 0.5
+        layer.borderColor = style.color(\.line).cgColor
     }
 
     func setHovered(_ on: Bool) {}

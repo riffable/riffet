@@ -850,7 +850,7 @@ struct AttachmentChip: View {
                     }
                     .frame(width: 64, height: 64)
                     .clipShape(shape)
-                    .overlay(shape.strokeBorder(palette.line, lineWidth: 1))
+                    .overlay(shape.strokeBorder(palette.line, lineWidth: 0.5))
                     .background(ImageViewerAnchorView(anchor: imageAnchor).id(item.id).allowsHitTesting(false))
                     .contentShape(Rectangle())
                 }

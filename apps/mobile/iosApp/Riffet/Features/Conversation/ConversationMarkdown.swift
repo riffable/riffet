@@ -580,6 +580,8 @@ struct ConversationImage: View {
     var maxWidth: CGFloat? = nil
     /// Non-nil when rendered as a uniform square tile in a multi-image user attachment strip.
     var tileSize: CGFloat? = nil
+    /// Draws a subtle 0.5pt hairline edge on non-tile user attachment images so white screenshots stay distinct.
+    var outlined = false
     @Environment(\.transcriptLoadState) private var loads
     @Environment(\.scenePhase) private var imageScenePhase
     @State private var started: ConversationImageKey?
@@ -638,7 +640,17 @@ struct ConversationImage: View {
                     maxWidth: maxWidth
                 ) {
                     if let shown {
-                        Button { preview = true } label: { Image(uiImage: shown).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 10)) }.buttonStyle(.plain).accessibilityLabel(label.isEmpty ? String(localized: "查看图片", bundle: .riffet) : label)
+                        let imageShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        Button { preview = true } label: {
+                            Image(uiImage: shown).resizable().scaledToFit()
+                                .clipShape(imageShape)
+                                .overlay {
+                                    if outlined {
+                                        imageShape.strokeBorder(palette.line, lineWidth: 0.5)
+                                            .allowsHitTesting(false)
+                                    }
+                                }
+                        }.buttonStyle(.plain).accessibilityLabel(label.isEmpty ? String(localized: "查看图片", bundle: .riffet) : label)
                             .transition(.opacity)
                     } else if let error {
                         VStack(alignment: .leading, spacing: 6) {

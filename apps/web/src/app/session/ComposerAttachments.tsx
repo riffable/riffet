@@ -81,7 +81,7 @@ function ImageTile({ attachment, disabled, onRemove, onError }: {
             data-attachment-tile
             aria-label={t`图片无法加载，重试：${attachment.name}`}
             onClick={() => { setFailed(false); setAttempt((value) => value + 1); }}
-            className="grid shrink-0 place-items-center rounded-container border border-line bg-subtle text-fg-4 transition-colors hover:text-fg-3"
+            className="grid shrink-0 place-items-center rounded-container bg-subtle text-fg-4 ring-[0.5px] ring-inset ring-line transition-colors hover:text-fg-3"
             style={TILE_STYLE}
           >
             <IconImage className="size-5" />
@@ -90,10 +90,11 @@ function ImageTile({ attachment, disabled, onRemove, onError }: {
       ) : (
         <ImageViewer src={source} name={attachment.name}>
           {/* design-rules: allow ImageViewer's DialogTrigger needs the button itself as its direct child, which a Tip wrapper would replace */}
-          <button type="button" data-attachment-tile aria-label={t`预览图片：${attachment.name}`} title={attachment.name} className="grid shrink-0 cursor-zoom-in place-items-center overflow-hidden rounded-container border border-line bg-subtle" style={TILE_STYLE}>
+          <button type="button" data-attachment-tile aria-label={t`预览图片：${attachment.name}`} title={attachment.name} className="relative grid shrink-0 cursor-zoom-in place-items-center overflow-hidden rounded-container bg-subtle" style={TILE_STYLE}>
             {/* Remounting on retry is what makes the browser ask for the bytes again; the button
                 itself stays, so focus is never lost to a failed load. */}
             <img key={attempt} className="size-full object-cover" loading="lazy" decoding="async" src={source} alt={attachment.name} onError={() => { setFailed(true); onError(t`图片无法加载：${attachment.name}`); }} />
+            <span aria-hidden className="pointer-events-none absolute inset-0 rounded-container ring-[0.5px] ring-inset ring-line" />
           </button>
         </ImageViewer>
       )}

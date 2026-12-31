@@ -185,7 +185,7 @@ function MessageAttachment({ attachment, variant, overflowCount, onExpandOverflo
             type="button"
             aria-label={t`图片无法加载，重试：${metadata.name}`}
             onClick={() => setRetry(value => value + 1)}
-            className="grid shrink-0 place-items-center rounded-container bg-muted text-fg-4 ring-1 ring-inset ring-line/60 transition-colors hover:text-fg-3"
+            className="grid shrink-0 place-items-center rounded-container bg-muted text-fg-4 ring-[0.5px] ring-inset ring-line transition-colors hover:text-fg-3"
             style={{ width: box.width, height: box.height }}
           >
             <IconImage className="size-5" />
@@ -203,7 +203,7 @@ function MessageAttachment({ attachment, variant, overflowCount, onExpandOverflo
         aria-label={overflowCount ? t`展开其余 ${overflowCount} 张图片` : t`预览图片：${name}`}
         title={name}
         onClick={overflowCount && onExpandOverflow ? onExpandOverflow : undefined}
-        className={cn('relative grid shrink-0 place-items-center overflow-hidden rounded-container bg-muted ring-1 ring-inset ring-line-strong/45 transition-opacity hover:opacity-90', easing && 'transition-[width,height,opacity] duration-[var(--duration-base)] ease-out-soft')}
+        className={cn('relative grid shrink-0 place-items-center overflow-hidden rounded-container bg-muted transition-opacity hover:opacity-90', easing && 'transition-[width,height,opacity] duration-[var(--duration-base)] ease-out-soft')}
         style={{ width: box.width, height: box.height }}
       >
         <img
@@ -227,6 +227,7 @@ function MessageAttachment({ attachment, variant, overflowCount, onExpandOverflo
           }}
           onError={() => setImageFailed(true)}
         />
+        <span aria-hidden className="pointer-events-none absolute inset-0 rounded-container ring-[0.5px] ring-inset ring-line" />
         {!shown && <Spinner className="absolute size-4 text-fg-4" />}
         {overflowCount && overflowCount > 0 && (
           <span className="absolute inset-0 grid place-items-center bg-black/55 text-sm font-medium tabular-nums text-white">

@@ -861,7 +861,7 @@ struct ConversationUnresolvedAttachment: View {
         Group {
             if let known {
                 if known.mimeType.lowercased().hasPrefix("image/"), known.mimeType.lowercased() != "image/svg+xml" {
-                    ConversationImage(workbench: workbench, projectID: projectID, source: "", label: known.name, attachmentID: id, pixelSize: conversationPixelSize(known.width?.doubleValue, known.height?.doubleValue), trailing: true, maxHeight: singleLongEdge, maxWidth: singleLongEdge, tileSize: tileSize)
+                    ConversationImage(workbench: workbench, projectID: projectID, source: "", label: known.name, attachmentID: id, pixelSize: conversationPixelSize(known.width?.doubleValue, known.height?.doubleValue), trailing: true, maxHeight: singleLongEdge, maxWidth: singleLongEdge, tileSize: tileSize, outlined: tileSize == nil)
                 } else { ConversationAttachmentLink(workbench: workbench, id: id, name: known.name, mimeType: known.mimeType, size: known.size) }
             } else { ConversationAttachmentLink(workbench: workbench, id: id, name: name) }
         }

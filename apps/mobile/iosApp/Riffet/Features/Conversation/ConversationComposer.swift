@@ -820,7 +820,7 @@ private struct ComposerThumbnail: View {
             .background(palette.bgSubtle)
             .clipShape(shape)
             .overlay {
-                shape.strokeBorder(palette.line, lineWidth: 1)
+                shape.strokeBorder(palette.line, lineWidth: 0.5)
                     .allowsHitTesting(false)
             }
         }

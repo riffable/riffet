@@ -332,7 +332,8 @@ internal fun AttachmentImage(
     riffet.ui.page.TraceLifecycle("image")
     val colors = TimelineTheme.colors
     val density = LocalDensity.current
-    val shape = RoundedCornerShape(LocalInterfaceStyle.current.rowRadius)
+    val style = LocalInterfaceStyle.current
+    val shape = RoundedCornerShape(style.rowRadius)
 
     val resolved = rememberImageUrl(source)
     val image = resolved as? ResolvedUrl.Ready
@@ -351,7 +352,7 @@ internal fun AttachmentImage(
         modifier = modifier
             .size(box.width, box.height)
             .clip(shape)
-            .border(1.dp, colors.line.copy(alpha = 0.6f), shape)
+            .border(style.metrics.hairlineWidth / 2, colors.line, shape)
             .imagePlaceholder(resolved.needsPlaceholder(state), otherwise = colors.bgMuted)
             .imageActions(state, painter, source, url, label, detail, onDownload, dimensions, bytes),
         contentAlignment = Alignment.Center,
