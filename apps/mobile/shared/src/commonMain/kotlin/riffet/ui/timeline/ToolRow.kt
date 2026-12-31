@@ -148,7 +148,7 @@ internal fun ToolRowHeaderContent(
             color = colors.fg3,
             maxLines = 1,
             softWrap = false,
-            modifier = Modifier.widthIn(min = 48.dp),
+            modifier = Modifier.widthIn(min = 36.dp),
         )
         Text(
             text = objectText,

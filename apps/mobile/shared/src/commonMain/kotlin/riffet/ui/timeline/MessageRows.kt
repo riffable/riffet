@@ -175,7 +175,7 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
 
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         // design-rules: allow §3.1 caps user bubble width at 600dp on tablets/wide screens
-        val bubbleMaxWidth = minOf(maxWidth * 0.84f, 600.dp)
+        val bubbleMaxWidth = minOf(maxWidth * 0.88f, 600.dp)
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.End,
@@ -257,10 +257,10 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
                         .clip(RoundedCornerShape(LocalInterfaceStyle.current.groupRadius))
                         .background(bubbleBg)
                         .padding(
-                            start = designMetrics.rowPadding,
-                            end = designMetrics.rowPadding,
-                            top = designMetrics.controlInset,
-                            bottom = if (foldable && !forceExpanded) designMetrics.focusWidth else designMetrics.controlInset,
+                            start = 14.dp,
+                            end = 14.dp,
+                            top = 10.dp,
+                            bottom = if (foldable && !forceExpanded) designMetrics.focusWidth else 10.dp,
                         ),
                 ) {
                     Box(
@@ -331,27 +331,27 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.End,
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
             ) {
                 if (sendFailure == null && recoverableRun != null && restore != null) {
                     MessageMenuButton(shownText, onRestore = { restore(recoverableRun) })
                 } else {
-                    CopyTextButton(shownText, stringResource(Res.string.timeline_copy_message), size = designMetrics.inlineControlHeight)
+                    CopyTextButton(shownText, stringResource(Res.string.timeline_copy_message), size = designMetrics.inlineControlHeight, tint = colors.fg4, iconSize = 13.dp)
                 }
                 val showDelivery = delivery != null && sendFailure == null
                 if (showDelivery || time != null || item.from != null || senderName != null) {
                     val showTime = time != null && !sending
                     Spacer(Modifier.width(4.dp))
                     if (senderName != null) {
-                        Text(text = senderName, style = type.caption, color = colors.fg3, maxLines = 1,
+                        Text(text = senderName, style = type.caption, color = colors.fg4, maxLines = 1,
                             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     } else if (item.from != null) {
-                        Icon(RiffetIcons.Bot, null, modifier = Modifier.size(12.dp), tint = colors.fg3)
+                        Icon(RiffetIcons.Bot, null, modifier = Modifier.size(12.dp), tint = colors.fg4)
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = stringResource(if (item.from == "peer") Res.string.timeline_from_peer else Res.string.timeline_from_coordinator),
                             style = type.caption,
-                            color = colors.fg3,
+                            color = colors.fg4,
                             maxLines = 1,
                             softWrap = false,
                         )
@@ -360,7 +360,7 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
                         Text("·", style = type.caption, color = colors.fg4, modifier = Modifier.padding(horizontal = 4.dp))
                     }
                     if (item.run?.isSteer() == true) {
-                        Icon(RiffetIcons.Steer, stringResource(Res.string.timeline_steer), modifier = Modifier.size(12.dp), tint = colors.fg3)
+                        Icon(RiffetIcons.Steer, stringResource(Res.string.timeline_steer), modifier = Modifier.size(12.dp), tint = colors.fg4)
                         Spacer(Modifier.width(4.dp))
                     }
                     if (showDelivery) {
@@ -380,7 +380,7 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
                                 Text(
                                     text = delivery,
                                     style = type.caption,
-                                    color = colors.fg3,
+                                    color = colors.fg4,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false),
@@ -392,7 +392,7 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
                             Text(
                                 text = delivery,
                                 style = type.caption,
-                                color = colors.fg3,
+                                color = colors.fg4,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false),
@@ -401,7 +401,7 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
                         }
                     }
                     if (showTime) {
-                        Text(text = time, style = type.caption, color = colors.fg3, softWrap = false)
+                        Text(text = time, style = type.caption, color = colors.fg4, softWrap = false)
                     }
                 }
                 if (messageRun != null && messageRun.isSteer() && messageRun.canCancel() && controlStore != null) {
@@ -605,7 +605,7 @@ internal fun AssistantRow(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Start,
-                modifier = Modifier.padding(top = 4.dp).offset(x = -MessageMenuInkInset),
+                modifier = Modifier.padding(top = 6.dp).offset(x = -MessageMenuInkInset),
             ) {
                 MessageMenuButton(
                     text = item.text,
@@ -627,7 +627,7 @@ internal fun AssistantRow(
                     Text(
                         text = stoppedLabel(),
                         style = type.caption,
-                        color = colors.fg3,
+                        color = colors.fg4,
                     )
                     if (time != null) Text("·", style = type.caption, color = colors.fg4, modifier = Modifier.padding(horizontal = 4.dp))
                 }
@@ -635,7 +635,7 @@ internal fun AssistantRow(
                     Text(
                         text = time,
                         style = type.caption,
-                        color = colors.fg3,
+                        color = colors.fg4,
                     )
                 }
                 // Beside the timestamp rather than only in the turn's process row: a turn that
@@ -692,7 +692,7 @@ internal fun ThoughtRow(item: TimelineItem.Thought, streaming: Boolean = false) 
                     color = colors.fg3,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier.widthIn(min = 48.dp),
+                    modifier = Modifier.widthIn(min = 36.dp),
                 )
                 if (!open && preview.isNotEmpty()) {
                     Text(

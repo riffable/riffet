@@ -291,11 +291,11 @@ internal fun ProviderLaunchFields(
     }
     val showDisableAutoUpdate = profileFields?.disableAutoUpdate ?: (backendId == NativeBackendId.CLAUDE || backendId == NativeBackendId.ANTIGRAVITY)
     SettingsGroup("") {
-        GroupField(draft.executable, { onChange(draft.copy(executable = it)) }, label = stringResource(Res.string.settings_cli_entry), placeholder = executablePlaceholder, enabled = enabled, mono = true)
-        if (showConfigDir) GroupField(draft.configDir, { onChange(draft.copy(configDir = it)) }, label = stringResource(Res.string.settings_config_dir), placeholder = stringResource(Res.string.settings_use_cli_default_dir), enabled = enabled, mono = true)
-        if (sourceDirKind == "source") GroupField(draft.sourceDir, { onChange(draft.copy(sourceDir = it)) }, label = stringResource(Res.string.settings_dsh_source_dir), placeholder = stringResource(Res.string.settings_optional_source_checkout), enabled = enabled, mono = true)
-        if (sourceDirKind == "config") GroupField(draft.sourceDir, { onChange(draft.copy(sourceDir = it)) }, label = stringResource(Res.string.settings_config_dir), placeholder = stringResource(Res.string.settings_use_cli_default_dir), enabled = enabled, mono = true)
-        if (backendId == NativeBackendId.CURSOR) GroupField(draft.agentEndpoint, { onChange(draft.copy(agentEndpoint = it)) }, label = stringResource(Res.string.settings_agent_endpoint), placeholder = stringResource(Res.string.settings_use_cursor_default_endpoint), enabled = enabled, mono = true)
+        GroupField(draft.executable, { onChange(draft.copy(executable = it)) }, label = stringResource(Res.string.settings_cli_entry), placeholder = executablePlaceholder, enabled = enabled)
+        if (showConfigDir) GroupField(draft.configDir, { onChange(draft.copy(configDir = it)) }, label = stringResource(Res.string.settings_config_dir), placeholder = stringResource(Res.string.settings_use_cli_default_dir), enabled = enabled)
+        if (sourceDirKind == "source") GroupField(draft.sourceDir, { onChange(draft.copy(sourceDir = it)) }, label = stringResource(Res.string.settings_dsh_source_dir), placeholder = stringResource(Res.string.settings_optional_source_checkout), enabled = enabled)
+        if (sourceDirKind == "config") GroupField(draft.sourceDir, { onChange(draft.copy(sourceDir = it)) }, label = stringResource(Res.string.settings_config_dir), placeholder = stringResource(Res.string.settings_use_cli_default_dir), enabled = enabled)
+        if (backendId == NativeBackendId.CURSOR) GroupField(draft.agentEndpoint, { onChange(draft.copy(agentEndpoint = it)) }, label = stringResource(Res.string.settings_agent_endpoint), placeholder = stringResource(Res.string.settings_use_cursor_default_endpoint), enabled = enabled)
     }
     if (showDisableAutoUpdate) SettingsGroup("") {
         SettingsSwitchRow(stringResource(Res.string.settings_disable_auto_update), checked = draft.disableAutoUpdate, enabled = enabled) { onChange(draft.copy(disableAutoUpdate = it)) }

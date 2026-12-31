@@ -1,6 +1,7 @@
 package riffet.ui.pairing
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,11 +13,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
@@ -27,11 +29,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.widthIn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -56,7 +62,6 @@ import riffet.ui.page.LocalPageBack
 import riffet.ui.page.LocalTabContentBottomPadding
 import riffet.ui.page.PageBackHandler
 import riffet.ui.page.PageBarAction
-import riffet.ui.page.PageBarProgress
 import riffet.ui.page.PageHost
 import riffet.ui.page.PageLeaveGuard
 import riffet.ui.page.PageStack
@@ -67,16 +72,19 @@ import riffet.ui.page.pageColor
 import riffet.ui.page.plus
 import riffet.ui.design.GroupField
 import riffet.ui.design.GroupRow
+import riffet.ui.design.GroupRows
+import riffet.ui.design.GroupShape
 import riffet.ui.design.GroupedSurfaces
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.RiffetIconButton
-import riffet.ui.design.RiffetTextButton
+import riffet.ui.design.RiffetProgressIndicator
 import riffet.ui.design.StyleTopBar
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.settings.SettingsFootnote
 import riffet.ui.settings.SettingsGroup
+import riffet.ui.theme.EmphasisWeight
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 import riffet_mobile.shared.generated.resources.*
@@ -239,14 +247,12 @@ fun PairingScreen(
             PairingRoute.Form -> PairingFormPage(
                 title = stringResource(if (initialAddress.isBlank()) Res.string.pairing_title_new else Res.string.pairing_title_repair),
                 pairing = pairing,
-                canSubmit = canSubmit,
                 canScan = scanner.isSupported,
                 onBack = { if (!pairing) onCancel?.invoke() },
                 onScan = {
                     error = null
                     pages.push(PairingRoute.Scan)
                 },
-                onSubmit = ::submit,
             ) {
                 val style = LocalInterfaceStyle.current
                 val metrics = style.metrics
@@ -254,9 +260,15 @@ fun PairingScreen(
                 val failure = error
                 if (failure != null && failure.field == PairingField.PAGE) {
                     PairingBanner(failure)
+                    Spacer(Modifier.height(14.dp))
                 }
 
-                SettingsGroup("") {
+                GroupRows(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(GroupShape)
+                        .background(surfaces.card),
+                ) {
                     Column(Modifier.fillMaxWidth()) {
                         GroupField(
                             value = address,
@@ -269,8 +281,7 @@ fun PairingScreen(
                             placeholder = stringResource(Res.string.pairing_server_address_placeholder),
                             singleLine = true,
                             enabled = !pairing,
-                            mono = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
                         )
                         if (failure != null && failure.field == PairingField.ADDRESS) FieldError(failure)
                     }
@@ -279,7 +290,7 @@ fun PairingScreen(
                             Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = metrics.rowPadding)
-                                .height(metrics.hairlineWidth)
+                                .height(0.5.dp)
                                 .background(surfaces.hairline),
                         )
                     }
@@ -294,11 +305,12 @@ fun PairingScreen(
                             placeholder = stringResource(Res.string.pairing_code_placeholder),
                             singleLine = true,
                             enabled = !pairing,
-                            mono = true,
                             keyboardOptions = KeyboardOptions(
                                 keyboardType = KeyboardType.Ascii,
                                 capitalization = KeyboardCapitalization.Characters,
+                                imeAction = ImeAction.Done,
                             ),
+                            keyboardActions = KeyboardActions(onDone = { if (canSubmit) submit() }),
                             trailingIcon = {
                                 RiffetIconButton(
                                     enabled = !pairing,
@@ -316,7 +328,16 @@ fun PairingScreen(
                         if (failure != null && failure.field == PairingField.CODE) FieldError(failure)
                     }
                 }
+                Spacer(Modifier.height(4.dp))
                 SettingsFootnote(stringResource(Res.string.pairing_connect_hint))
+
+                Spacer(Modifier.height(24.dp))
+                PairingSubmitButton(
+                    text = stringResource(Res.string.pairing_pair),
+                    enabled = canSubmit,
+                    pairing = pairing,
+                    onClick = ::submit,
+                )
 
                 DiscoverySection(
                     discovering = discovering,
@@ -343,6 +364,49 @@ fun PairingScreen(
     }
 }
 
+@Composable
+private fun PairingSubmitButton(
+    text: String,
+    enabled: Boolean,
+    pairing: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = LocalRiffetColors.current
+    val surfaces = LocalRiffetSurfaces.current
+    val typography = LocalRiffetTypography.current
+    val shape = RoundedCornerShape(14.dp)
+    val background = when {
+        pairing -> surfaces.primaryAction.copy(alpha = 0.88f)
+        enabled -> surfaces.primaryAction
+        else -> colors.fg.copy(alpha = if (surfaces.dark) 0.10f else 0.06f)
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .clip(shape)
+            .background(background)
+            .clickable(enabled = enabled && !pairing, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (pairing) {
+            RiffetProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                color = surfaces.primaryActionContent,
+                strokeWidth = 2.dp,
+            )
+        } else {
+            Text(
+                text = text,
+                style = typography.button.copy(fontWeight = EmphasisWeight),
+                color = if (enabled) surfaces.primaryActionContent else colors.fg3,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 /**
  * Grouped form scaffold for pairing: keeps the top bar solid at scroll rest so the grouped page
  * runs seamlessly through the status bar without a frosted blur seam at the bar boundary.
@@ -351,59 +415,49 @@ fun PairingScreen(
 private fun PairingFormPage(
     title: String,
     pairing: Boolean,
-    canSubmit: Boolean,
     canScan: Boolean,
     onBack: () -> Unit,
     onScan: () -> Unit,
-    onSubmit: () -> Unit,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
-    val typography = LocalRiffetTypography.current
     val style = LocalInterfaceStyle.current
     val metrics = style.metrics
     val scroll = rememberScrollState()
     val scrolled by remember(scroll) { derivedStateOf { scroll.value > 0 } }
-    CompositionLocalProvider(
-        LocalRiffetTypography provides typography.copy(subhead = typography.bodySmall, caption = typography.bodySmall),
-    ) {
-        GroupedSurfaces {
-            val page = pageColor()
-            RiffetPageScaffold(
-                modifier = Modifier.fillMaxSize().pageBackground(page),
-                solidTopBar = !scrolled,
-                topBar = {
-                    StyleTopBar(
-                        title = { Text(title, style = LocalRiffetTypography.current.barTitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        navigation = { PageBarAction(RiffetIcons.Close, stringResource(Res.string.settings_cancel), onBack) },
-                        background = Color.Transparent,
-                        actions = {
-                            if (pairing) PageBarProgress() else {
-                                if (canScan) PageBarAction(PairingIcons.ScanLine, stringResource(Res.string.pairing_scan_start), onScan)
-                                RiffetTextButton(onClick = onSubmit, enabled = canSubmit) { Text(stringResource(Res.string.pairing_pair)) }
-                            }
-                        },
-                    )
-                },
-            ) { contentInsets ->
-                val tabBottom = LocalTabContentBottomPadding.current
-                val padding = remember(contentInsets, metrics.pageInset, metrics.sectionGap, tabBottom) {
-                    contentInsets.plus(
-                        start = metrics.pageInset,
-                        end = metrics.pageInset,
-                        top = metrics.controlInset / 2,
-                        bottom = metrics.sectionGap + tabBottom,
-                    )
-                }
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                    Column(
-                        Modifier
-                            .widthIn(max = metrics.contentMaxWidth)
-                            .fillMaxWidth()
-                            .verticalScroll(scroll)
-                            .padding(padding),
-                        content = content,
-                    )
-                }
+    GroupedSurfaces {
+        val page = pageColor()
+        RiffetPageScaffold(
+            modifier = Modifier.fillMaxSize().pageBackground(page),
+            solidTopBar = !scrolled,
+            topBar = {
+                StyleTopBar(
+                    title = { Text(title, style = LocalRiffetTypography.current.barTitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    navigation = { PageBarAction(RiffetIcons.Close, stringResource(Res.string.settings_cancel), onBack) },
+                    background = Color.Transparent,
+                    actions = {
+                        if (canScan) PageBarAction(PairingIcons.ScanLine, stringResource(Res.string.pairing_scan_start), onScan, enabled = !pairing)
+                    },
+                )
+            },
+        ) { contentInsets ->
+            val tabBottom = LocalTabContentBottomPadding.current
+            val padding = remember(contentInsets, metrics.pageInset, metrics.sectionGap, tabBottom) {
+                contentInsets.plus(
+                    start = metrics.pageInset,
+                    end = metrics.pageInset,
+                    top = metrics.controlInset,
+                    bottom = metrics.sectionGap + tabBottom,
+                )
+            }
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                Column(
+                    Modifier
+                        .widthIn(max = metrics.contentMaxWidth)
+                        .fillMaxWidth()
+                        .verticalScroll(scroll)
+                        .padding(padding),
+                    content = content,
+                )
             }
         }
     }

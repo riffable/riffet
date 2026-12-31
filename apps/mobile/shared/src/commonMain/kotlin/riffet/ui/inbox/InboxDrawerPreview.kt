@@ -172,13 +172,13 @@ private fun DrawerInboxPreviewRow(
         is InboxEntry.ReviewSession -> {
             title = entry.entry.session.shownTitle
             tag = stringResource(Res.string.inbox_kind_review)
-            tagColor = colors.accent
+            tagColor = colors.fg3
             source = entry.entry.sourceLabel
             member = entry.entry.member
             agent = entry.entry.session.agent
             serverId = entry.entry.serverId
             fallbackIcon = RiffetIcons.Check
-            fallbackTint = colors.accent
+            fallbackTint = colors.fg3
         }
         is InboxEntry.WorkflowWaiting -> {
             title = entry.item.step.title.ifBlank { entry.item.run.plan.name }
@@ -262,8 +262,8 @@ private fun DrawerInboxPreviewRow(
             slotSize = 24.dp,
             glyphSize = 20.dp,
         )
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = title,
                     style = typography.bodySmall,

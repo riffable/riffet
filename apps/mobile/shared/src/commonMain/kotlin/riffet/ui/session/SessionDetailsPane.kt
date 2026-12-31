@@ -378,8 +378,6 @@ internal fun SessionDetailsPane(
                             PaneRow(
                                 title = fileName,
                                 subtitle = parent,
-                                subtitleMono = true,
-                                leading = { PaneIcon(RiffetIcons.FileText) },
                                 value = if (hasDiff) null else file.status?.takeIf { it.isNotEmpty() },
                                 trailing = if (hasDiff) ({
                                     val stats = buildAnnotatedString {

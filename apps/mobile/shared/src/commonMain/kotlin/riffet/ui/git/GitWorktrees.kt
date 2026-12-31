@@ -144,10 +144,10 @@ internal fun GitNewWorktreePage(state: GitPanelState, controller: GitPanelContro
     ) {
         GitErrorBanner(state.error)
         SettingsGroup(title = stringResource(Res.string.git_new_branch)) {
-            riffet.ui.design.GroupField(value = branch, onValueChange = { branch = it }, enabled = !state.busy, mono = true)
+            riffet.ui.design.GroupField(value = branch, onValueChange = { branch = it }, enabled = !state.busy)
         }
         SettingsGroup(title = stringResource(Res.string.git_base_optional)) {
-            riffet.ui.design.GroupField(value = base, onValueChange = { base = it }, enabled = !state.busy, mono = true)
+            riffet.ui.design.GroupField(value = base, onValueChange = { base = it }, enabled = !state.busy)
         }
     }
 }

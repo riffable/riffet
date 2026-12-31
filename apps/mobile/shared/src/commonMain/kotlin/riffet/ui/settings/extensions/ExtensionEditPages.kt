@@ -166,7 +166,7 @@ internal fun ExtensionCreatePage(controller: ExtensionsController, target: Exten
     ) {
         error?.let { PageBanner(it, SettingsNoticeKind.ERROR) }
         SettingsGroup(stringResource(Res.string.ext_path)) {
-            GroupField(path, { path = it }, enabled = !busy && target.fileName == null, mono = true)
+            GroupField(path, { path = it }, enabled = !busy && target.fileName == null)
         }
         if (target.directory.isNotEmpty()) SelectionContainer { SettingsFootnote(extensionScope(target.scope) + " · " + target.directory) }
         SettingsGroup(stringResource(Res.string.ext_content)) {

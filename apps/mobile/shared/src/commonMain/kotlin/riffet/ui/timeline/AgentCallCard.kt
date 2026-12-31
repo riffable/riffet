@@ -2,7 +2,6 @@ package riffet.ui.timeline
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -148,13 +147,14 @@ internal fun AgentCallCard(
     val liveLine = projection.latest?.trim()?.takeIf { it.isNotEmpty() }
     val hasDetails = detailLine.isNotEmpty() || (isWorking && liveLine != null) || hasPreview
     val shape = RoundedCornerShape(metrics.rowRadius)
+    val dark = riffet.ui.design.LocalRiffetSurfaces.current.dark
+    val cardBg = if (isWaiting) androidx.compose.ui.graphics.lerp(colors.bgMuted, colors.warning, if (dark) 0.14f else 0.08f) else colors.bgMuted
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(colors.bgMuted)
-            .then(if (isWaiting) Modifier.border(metrics.hairlineWidth / 2, colors.warning.copy(alpha = 0.45f), shape) else Modifier)
+            .background(cardBg)
             .clickable(enabled = canOpen || hasDetails, role = Role.Button) {
                 if (callId != null && onOpenCall != null) onOpenCall(callId) else if (hasDetails) previewOpen = !previewOpen
             }
@@ -195,7 +195,6 @@ internal fun AgentCallCard(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(colors.warning.copy(alpha = 0.14f))
-                            .border(metrics.hairlineWidth / 2, colors.warning.copy(alpha = 0.45f), CircleShape)
                             .padding(horizontal = 7.dp, vertical = 1.dp),
                     ) {
                         Text(

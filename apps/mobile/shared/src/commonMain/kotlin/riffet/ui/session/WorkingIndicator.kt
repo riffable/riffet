@@ -39,6 +39,7 @@ import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.Run
 import riffet.contracts.OutputRate
+import riffet.ui.theme.EmphasisWeight
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.timeline.outputRateTag
@@ -79,12 +80,9 @@ internal fun WorkingIndicator(
     sending: Boolean = false,
     compacting: Boolean = false,
     progressLabel: String? = null,
-    /** False when an active TurnProcessHeader already states the running status; only the live speed is shown. */
-    showLabel: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val speed = outputRate?.takeUnless { stopping }?.let(::outputRateTag)
-    if (!showLabel && speed == null) return
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     val motion = LocalRiffetMotion.current
@@ -94,13 +92,15 @@ internal fun WorkingIndicator(
     // A liveness pulse uses the long motion role; reduced motion leaves a steady status dot.
     val pulseDuration = motion.LONG * 3
     // motion-loop: liveness pulse, in steps; animate is false under reduced motion
-    val pulse = rememberSteppedTurn(showLabel && animate && pulseDuration > 0, periodMillis = pulseDuration * 2L)
+    val pulse = rememberSteppedTurn(animate && pulseDuration > 0, periodMillis = pulseDuration * 2L)
     // Tabular figures, so the timer does not shimmer sideways as it counts.
     val elapsedStyle = remember(typography) { typography.caption.copy(fontFeatureSettings = "tnum") }
+    val labelStyle = remember(typography) { typography.bodySmall.copy(fontWeight = EmphasisWeight) }
+    val trackElapsed = !stopping && !sending && run != null
     // Ticks only while the row is on screen; a settled transcript holds no timer.
-    val now = rememberTickingNow(active = showLabel, visible = visibility.visible)
-    val started = instantMillis(run?.updatedAt)
-    val seconds = if (started == null) 0L else ((now - started) / 1_000L).coerceAtLeast(0L)
+    val now = rememberTickingNow(active = trackElapsed, visible = visibility.visible)
+    val started = instantMillis(run?.createdAt) ?: instantMillis(run?.updatedAt)
+    val seconds = if (!trackElapsed || started == null) 0L else ((now - started) / 1_000L).coerceAtLeast(0L)
 
     Row(
         modifier = modifier
@@ -111,45 +111,39 @@ internal fun WorkingIndicator(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         rememberResourceEnvironment()
-        var hasLeadingToken = false
-        if (showLabel) {
-            Spacer(
-                Modifier
-                    .size(6.dp)
-                    .graphicsLayer {
-                        // Out and back over one turn, 0.35 to full.
-                        val turn = pulse?.floatValue ?: 0.5f
-                        alpha = 0.35f + 0.65f * motion.Standard.transform(if (turn < 0.5f) turn * 2f else 2f - turn * 2f)
-                    }
-                    .clip(CircleShape)
-                    .background(colors.fg3),
-            )
-            Spacer(Modifier.width(8.dp))
-            val label = when {
-                stopping -> L10n.uiText("activity.state.stopping")
-                resuming -> stringResource(Res.string.session_resuming)
-                sending -> stringResource(Res.string.session_sending)
-                compacting -> L10n.uiText("activity.compaction.running")
-                progressLabel != null -> progressLabel
-                else -> stringResource(Res.string.session_working)
-            }
-            Text(text = label, style = typography.bodySmall, color = colors.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            hasLeadingToken = true
-            if (!stopping && run != null && seconds > 0L) {
-                Text(text = " · ", style = typography.caption, color = colors.fg4, maxLines = 1)
-                Text(text = formatElapsed(seconds), style = elapsedStyle, color = colors.fg3, maxLines = 1)
-            }
+        Spacer(
+            Modifier
+                .size(6.dp)
+                .graphicsLayer {
+                    // Out and back over one turn, 0.35 to full.
+                    val turn = pulse?.floatValue ?: 0.5f
+                    alpha = 0.35f + 0.65f * motion.Standard.transform(if (turn < 0.5f) turn * 2f else 2f - turn * 2f)
+                }
+                .clip(CircleShape)
+                .background(colors.accent),
+        )
+        Spacer(Modifier.width(8.dp))
+        val label = when {
+            stopping -> L10n.uiText("activity.state.stopping")
+            resuming -> stringResource(Res.string.session_resuming)
+            sending -> stringResource(Res.string.session_sending)
+            compacting -> L10n.uiText("activity.compaction.running")
+            progressLabel != null -> progressLabel
+            else -> stringResource(Res.string.session_working)
+        }
+        Text(text = label, style = labelStyle, color = colors.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (seconds > 0L) {
+            Text(text = " · ", style = typography.caption, color = colors.fg4, maxLines = 1)
+            Text(text = formatElapsed(seconds), style = elapsedStyle, color = colors.fg4, maxLines = 1)
         }
         if (speed != null) {
-            if (hasLeadingToken) {
-                Text(text = " · ", style = typography.caption, color = colors.fg4, maxLines = 1)
-            }
+            Text(text = " · ", style = typography.caption, color = colors.fg4, maxLines = 1)
             TooltipBox(
                 positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
                 tooltip = { PlainTooltip { Text(speed.description) } },
                 state = rememberTooltipState(),
             ) {
-                Text(text = speed.label, style = elapsedStyle, color = if (speed.estimated) colors.fg4 else colors.fg3, maxLines = 1)
+                Text(text = speed.label, style = elapsedStyle, color = colors.fg4, maxLines = 1)
             }
         }
     }

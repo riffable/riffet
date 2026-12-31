@@ -72,8 +72,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.geometry.Offset
@@ -355,56 +359,77 @@ internal fun ChipRow(
             }
         }
     }
-    Box(modifier.riffetHorizontalScroll(rememberScrollState()).padding(contentPadding)) {
-        if (target != null) {
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .layout { measurable, constraints ->
-                        val currentX = if (placed && (xAnim.isRunning || lastSelected != selected)) xAnim.value.dp else target.first
-                        val currentW = if (placed && (wAnim.isRunning || lastSelected != selected)) wAnim.value.dp else target.second
-                        val pillH = constraints.maxHeight.coerceAtLeast(0)
-                        val placeable = measurable.measure(Constraints.fixed(currentW.roundToPx().coerceAtLeast(0), pillH))
-                        layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(currentX.roundToPx(), 0) }
-                    }
-                    .riffetMaterial(MaterialRole.CONTROL, RoundedCornerShape(metrics.controlRadius), s.selected),
-            )
-        }
-        Row(
-            horizontalArrangement = Arrangement.spacedBy((metrics.controlInset / 2)),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            leading?.invoke()
-            // Where unselected filters are bare text, the leading picker is a filled chip like the selected one; a short
-            // rule says it is a different control, not a second selection.
-            if (leading != null && LocalInterfaceStyle.current.components.controls.bareChips) {
-                Box(Modifier.height(metrics.chipHeight), contentAlignment = Alignment.Center) {
-                    Box(Modifier.width(metrics.hairlineWidth).height(metrics.smallIconSize).background(s.hairline))
+    val scroll = rememberScrollState()
+    Box(
+        modifier
+            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+            .drawWithContent {
+                drawContent()
+                val fadeWidth = 24.dp.toPx()
+                if (scroll.canScrollBackward && size.width > fadeWidth) {
+                    drawRect(
+                        brush = Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), startX = 0f, endX = fadeWidth),
+                        size = Size(fadeWidth, size.height),
+                        blendMode = BlendMode.DstIn,
+                    )
                 }
-            }
-            items.forEach { item ->
-                val on = item.key == selected
-                val tint by animatePremultipliedColorAsState(if (on) s.selectedContent else colors.fg2, motion.effects(), label = "chip")
-                val bare = LocalInterfaceStyle.current.components.controls.bareChips
-                val fill by animatePremultipliedColorAsState(if (on || bare) s.press.copy(alpha = 0f) else s.press, motion.effects(), label = "chip-fill")
-                val source = remember { MutableInteractionSource() }
-                val focused by source.collectIsFocusedAsState()
-                Row(
+                if (scroll.canScrollForward && size.width > fadeWidth) {
+                    drawRect(
+                        brush = Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - fadeWidth, endX = size.width),
+                        topLeft = Offset(size.width - fadeWidth, 0f),
+                        size = Size(fadeWidth, size.height),
+                        blendMode = BlendMode.DstIn,
+                    )
+                }
+            },
+    ) {
+        Box(Modifier.riffetHorizontalScroll(scroll).padding(contentPadding)) {
+            if (target != null) {
+                Box(
                     Modifier
-                        .onPlaced { coordinates ->
-                            bounds[item.key] = with(density) { coordinates.positionInParentX().toDp() to coordinates.size.width.toDp() }
+                        .matchParentSize()
+                        .layout { measurable, constraints ->
+                            val currentX = if (placed && (xAnim.isRunning || lastSelected != selected)) xAnim.value.dp else target.first
+                            val currentW = if (placed && (wAnim.isRunning || lastSelected != selected)) wAnim.value.dp else target.second
+                            val pillH = constraints.maxHeight.coerceAtLeast(0)
+                            val placeable = measurable.measure(Constraints.fixed(currentW.roundToPx().coerceAtLeast(0), pillH))
+                            layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(currentX.roundToPx(), 0) }
                         }
-                        .heightIn(min = metrics.chipHeight)
-                        .clip(RoundedCornerShape(metrics.controlRadius))
-                        .drawBehind { drawRect(fill) }
-                        .then(if (focused) Modifier.border(metrics.focusWidth, s.focus, RoundedCornerShape(metrics.controlRadius)) else Modifier)
-                        .selectable(on, interactionSource = source, indication = LocalIndication.current, role = Role.Tab) { onSelect(item.key) }
-                        .padding(horizontal = metrics.controlInset * 5 / 6),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy((metrics.controlInset / 2)),
-                ) {
-                    Text(item.label, color = tint, style = LocalRiffetTypography.current.buttonSmall, maxLines = 1)
-                    if (item.count != null) Text("${item.count}", color = tint, style = LocalRiffetTypography.current.buttonSmall, maxLines = 1)
+                        .riffetMaterial(MaterialRole.CONTROL, RoundedCornerShape(metrics.controlRadius), s.selected),
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy((metrics.controlInset / 2)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                leading?.invoke()
+                if (leading != null && LocalInterfaceStyle.current.components.controls.bareChips) {
+                    Box(Modifier.width(4.dp))
+                }
+                items.forEach { item ->
+                    val on = item.key == selected
+                    val tint by animatePremultipliedColorAsState(if (on) s.selectedContent else colors.fg2, motion.effects(), label = "chip")
+                    val bare = LocalInterfaceStyle.current.components.controls.bareChips
+                    val fill by animatePremultipliedColorAsState(if (on || bare) s.press.copy(alpha = 0f) else s.press, motion.effects(), label = "chip-fill")
+                    val source = remember { MutableInteractionSource() }
+                    val focused by source.collectIsFocusedAsState()
+                    Row(
+                        Modifier
+                            .onPlaced { coordinates ->
+                                bounds[item.key] = with(density) { coordinates.positionInParentX().toDp() to coordinates.size.width.toDp() }
+                            }
+                            .heightIn(min = metrics.chipHeight)
+                            .clip(RoundedCornerShape(metrics.controlRadius))
+                            .drawBehind { drawRect(fill) }
+                            .then(if (focused) Modifier.border(metrics.focusWidth, s.focus, RoundedCornerShape(metrics.controlRadius)) else Modifier)
+                            .selectable(on, interactionSource = source, indication = LocalIndication.current, role = Role.Tab) { onSelect(item.key) }
+                            .padding(horizontal = metrics.controlInset * 5 / 6),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy((metrics.controlInset / 2)),
+                    ) {
+                        Text(item.label, color = tint, style = LocalRiffetTypography.current.buttonSmall, maxLines = 1)
+                        if (item.count != null) Text("${item.count}", color = tint, style = LocalRiffetTypography.current.buttonSmall, maxLines = 1)
+                    }
                 }
             }
         }

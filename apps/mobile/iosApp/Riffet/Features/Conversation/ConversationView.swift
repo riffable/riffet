@@ -432,7 +432,9 @@ struct ConversationView: View {
         let active = activeInteraction
         let activeID = active?.id
         let activeKey = (!hasNewer ? active : nil).map { "\($0.id)|\($0.revision)" }
-        let workingLabel = workingFooterLabel
+        let working = workingFooter
+        let workingLabel = working?.label
+        let liveSpeed = working?.showSpeed == true ? presentation?.sessionSpeed : nil
         let agents = workbench.delegatedAgents, workflows = workbench.delegatedWorkflows
         let environment = rowRevision(colorScheme, dynamicTypeSize, locale.identifier, themeStore.codeThemeId)
         let expandedMap = effectiveProcessExpansion()
@@ -564,18 +566,9 @@ struct ConversationView: View {
             let rowKeys = Set(rows.map(\.key))
             appendRecords(records.filter { $0.afterRow.map { !rowKeys.contains($0) } ?? false })
         }
-        if let label = workingLabel {
-            append("working", revision: label, top: 12,
-                   content: HStack(spacing: TranscriptRowMetrics.iconGap) {
-                TurningArc(color: palette.accent)
-                    .frame(width: TranscriptRowMetrics.iconSize, height: TranscriptRowMetrics.iconSize)
-                    .frame(width: TranscriptRowMetrics.iconSlot)
-                Text(label).riffetFont(.label, weight: .regular).lineLimit(1)
-                Spacer(minLength: 0)
-            }.frame(minHeight: TranscriptRowMetrics.rowHeight)
-                .foregroundStyle(palette.fg3)
-                .accessibilityElement(children: .ignore).accessibilityLabel(label)
-                .accessibilityIdentifier("conversationWorking"))
+        if let working {
+            append("working", revision: rowRevision(working, liveSpeed?.label ?? ""), top: 12,
+                   content: ConversationWorkingRow(label: working.label, startedAt: working.startedAt, speed: liveSpeed))
         }
         if workingLabel == nil && workbench.selected?.id == sessionID && agents + workflows > 0 && !entries.isEmpty {
             let label = agents > 0 && workflows > 0 ? String(localized: "\(agents) 个子 Agent、\(workflows) 个工作流运行中", bundle: .riffet)
@@ -626,12 +619,14 @@ struct ConversationView: View {
         return result
     }
 
-    private var workingFooterLabel: String? {
-        ConversationWorkbenchCommands.workingFooterLabel(
+    private var workingFooter: ConversationWorkbenchCommands.WorkingFooterState? {
+        ConversationWorkbenchCommands.workingFooter(
             workbench: workbench, sessionID: sessionID, session: session,
             catalog: catalog, resuming: resuming, liveInteraction: liveInteraction
         )
     }
+
+    private var workingFooterLabel: String? { workingFooter?.label }
 
     /// Points the transcript's prose at this page: its links open the page's sheets, quoting fills the draft.
     private func prepareProseActions(_ session: Session, draft: MessageDraft) -> TranscriptProseActions {

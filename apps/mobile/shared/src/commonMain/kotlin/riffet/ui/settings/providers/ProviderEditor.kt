@@ -218,7 +218,6 @@ private fun ProviderEditorRoot(
                 label = stringResource(Res.string.settings_service_address),
                 placeholder = entry?.defaultEndpoint ?: endpointPlaceholder(backendId),
                 enabled = !busy,
-                mono = true,
             )
             if (backendId == NativeBackendId.PI && draft.apiEndpoint.isNotEmpty()) {
                 SettingsChoiceRow("API", apiProtocols, draft.apiProtocol ?: DEFAULT_API_PROTOCOL, enabled = !busy) { setDraft(draft.copy(apiProtocol = it)) }
@@ -230,7 +229,6 @@ private fun ProviderEditorRoot(
                     label = "API Key",
                     placeholder = if (profile.hasApiKey == true) stringResource(Res.string.settings_api_key_replace_placeholder) else stringResource(Res.string.settings_api_key_placeholder),
                     enabled = !busy,
-                    mono = true,
                     password = true,
                 )
                 Box(Modifier.padding(horizontal = LocalInterfaceStyle.current.metrics.rowPadding, vertical = LocalInterfaceStyle.current.metrics.rowPadding / 2)) {
@@ -258,7 +256,6 @@ private fun ProviderEditorRoot(
                 label = stringResource(Res.string.settings_default_model),
                 placeholder = stringResource(Res.string.settings_cli_default),
                 enabled = !busy,
-                mono = true,
             )
         }
         if (hasEndpoint(backendId)) endpointHint(backendId)?.let { SettingsFootnote(it) }

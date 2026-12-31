@@ -510,7 +510,6 @@ fun SessionScreen(
     val sendingTurn = !resumingTurn && (running?.native?.standing?.status == RunStatus.SENDING || running?.native?.stage == "sending")
     val serverCompacting = status?.activity?.compacting == true || presentation?.dock?.compacting == true
     val timelineCompacting = remember(layout) { showsRunningCompaction(layout.entries) }
-    val timelineRunningProcess = remember(layout) { showsRunningProcess(layout.entries) }
     val compactingTurn = status?.activity?.compacting == true && !stopping && !timelineCompacting
     val workingVisible = stopping || resumingTurn || sendingTurn || compactingTurn ||
         (presentation?.showsWorking == true && !(serverCompacting && timelineCompacting) && !presentation.dock.compacting && interaction == null && foreground?.phase != "attention")
@@ -1388,7 +1387,6 @@ fun SessionScreen(
                                             sending = sendingTurn,
                                             compacting = compactingTurn,
                                             progressLabel = progressLabel,
-                                            hasRunningProcess = timelineRunningProcess,
                                         )
                                     }
                                 } else if (delegatedAgents + delegatedWorkflows > 0) {
@@ -1670,15 +1668,6 @@ private fun showsRunningCompaction(entries: List<riffet.ui.timeline.TimelineEntr
     return false
 }
 
-/** Whether the active turn already renders a running [riffet.ui.timeline.TurnProcessHeader]. */
-private fun showsRunningProcess(entries: List<riffet.ui.timeline.TimelineEntry>): Boolean {
-    for (index in entries.indices.reversed()) {
-        val entry = entries[index]
-        if (entry is riffet.ui.timeline.TimelineEntry.ProcessHeader && entry.row.running) return true
-    }
-    return false
-}
-
 /** The working line. It alone reads the status feed's output rate, so a rate frame recomposes only this. */
 @Composable
 private fun WorkingFooter(
@@ -1690,14 +1679,9 @@ private fun WorkingFooter(
     sending: Boolean,
     compacting: Boolean,
     progressLabel: String?,
-    hasRunningProcess: Boolean = false,
 ) {
     val feed = store.outputRate.collectAsStateWhileStarted()
     val rate = if (live && !stopping && !resuming && !sending && !compacting && progressLabel == null) feed.value else null
-    val hasSpecificState = stopping || resuming || sending || compacting || progressLabel != null
-    val showLabel = !hasRunningProcess || hasSpecificState
-    // Avoid rendering a label-less orphan `tok/s` row when a running TurnProcessHeader already owns the status.
-    if (!showLabel) return
     WorkingIndicator(
         run = run,
         outputRate = rate,
@@ -1706,7 +1690,6 @@ private fun WorkingFooter(
         sending = sending,
         compacting = compacting,
         progressLabel = progressLabel,
-        showLabel = showLabel,
     )
 }
 

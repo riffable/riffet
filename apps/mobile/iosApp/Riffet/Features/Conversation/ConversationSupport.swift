@@ -101,6 +101,61 @@ enum ConversationWorkbenchCommands {
         return (prompt, attachments, files + refs)
     }
 
+    struct WorkingFooterState: Hashable {
+        let label: String
+        let startedAt: Date?
+        let showSpeed: Bool
+    }
+
+    @MainActor
+    static func workingFooter(
+        workbench: Workbench,
+        sessionID: String,
+        session: Session?,
+        catalog: NativeBackendCatalogEntry?,
+        resuming: Bool,
+        liveInteraction: NativeInteraction?
+    ) -> WorkingFooterState? {
+        guard workbench.selected?.id == sessionID else { return nil }
+        let control = workbench.connection is RiffetConnectionStateLive ? workbench.control : nil
+        let turn = control?.activeTurn
+        if workbench.sendState.interrupting || turn?.phase == "stopping" {
+            return WorkingFooterState(label: String(localized: "停止中", bundle: .riffet), startedAt: nil, showSpeed: false)
+        }
+        let runs = workbench.runs
+        let activeRun = runs.last { $0.state == .running || $0.state == .queued }
+        let startedAt = activeRun.flatMap { ServerTime.date($0.createdAt) ?? ServerTime.date($0.updatedAt) }
+            ?? session?.activeSince.flatMap(ServerTime.date)
+        let standing = activeRun?.native?.standing?.status
+        if standing == .resuming || activeRun?.native?.stage == "resuming" || resuming {
+            return WorkingFooterState(label: String(localized: "正在恢复会话", bundle: .riffet), startedAt: startedAt, showSpeed: false)
+        }
+        if standing == .sending || activeRun?.native?.stage == "sending" {
+            return WorkingFooterState(label: String(localized: "正在发送", bundle: .riffet), startedAt: nil, showSpeed: false)
+        }
+        let compacting = workbench.status?.activity?.compacting == true || workbench.dock.compacting
+        if compacting {
+            let hasRow = (workbench.grouping?.items ?? []).contains { item in
+                guard let activity = (item as? TimelineItemActivity)?.activity else { return false }
+                return activity.kind == .compaction && (activity.status == .running || activity.status == .stopping)
+            }
+            return hasRow ? nil : WorkingFooterState(label: String(localized: "正在压缩上下文", bundle: .riffet), startedAt: startedAt, showSpeed: false)
+        }
+        // Cached rows may be on screen before Hello. Use the running state already shown
+        // in the session list so the live progress label replaces a row of the same height.
+        let openingRun = workbench.status == nil && session?.state == .running
+            && (workbench.connection is RiffetConnectionStateConnecting || workbench.isConnected)
+        let busy = control == nil ? (workbench.status?.phase == .busy || openingRun) : turn != nil && turn?.phase != "attention"
+        guard busy, liveInteraction == nil else { return nil }
+        let agent = catalog?.label ?? session.map { workbench.agentLabel($0.agentID, serverID: workbench.serverOf($0.id)) }
+        let progressTitle = L10n.shared.turnProgressTitle(kind: turn?.progress?.kind, agent: agent)
+        return WorkingFooterState(
+            label: progressTitle ?? String(localized: "正在处理", bundle: .riffet),
+            startedAt: startedAt,
+            showSpeed: progressTitle == nil && workbench.connection is RiffetConnectionStateLive
+        )
+    }
+
     @MainActor
     static func workingFooterLabel(
         workbench: Workbench,
@@ -110,37 +165,10 @@ enum ConversationWorkbenchCommands {
         resuming: Bool,
         liveInteraction: NativeInteraction?
     ) -> String? {
-        guard workbench.selected?.id == sessionID else { return nil }
-        let control = workbench.connection is RiffetConnectionStateLive ? workbench.control : nil
-        let turn = control?.activeTurn
-        if workbench.sendState.interrupting || turn?.phase == "stopping" {
-            return String(localized: "停止中", bundle: .riffet)
-        }
-        let runs = workbench.runs
-        let activeRun = runs.last { $0.state == .running || $0.state == .queued }
-        let standing = activeRun?.native?.standing?.status
-        if standing == .resuming || activeRun?.native?.stage == "resuming" || resuming {
-            return String(localized: "正在恢复会话", bundle: .riffet)
-        }
-        if standing == .sending || activeRun?.native?.stage == "sending" {
-            return String(localized: "正在发送", bundle: .riffet)
-        }
-        let compacting = workbench.status?.activity?.compacting == true || workbench.dock.compacting
-        if compacting {
-            let hasRow = (workbench.grouping?.items ?? []).contains { item in
-                guard let activity = (item as? TimelineItemActivity)?.activity else { return false }
-                return activity.kind == .compaction && (activity.status == .running || activity.status == .stopping)
-            }
-            return hasRow ? nil : String(localized: "正在压缩上下文", bundle: .riffet)
-        }
-        // Cached rows may be on screen before Hello. Use the running state already shown
-        // in the session list so the live progress label replaces a row of the same height.
-        let openingRun = workbench.status == nil && session?.state == .running
-            && (workbench.connection is RiffetConnectionStateConnecting || workbench.isConnected)
-        let busy = control == nil ? (workbench.status?.phase == .busy || openingRun) : turn != nil && turn?.phase != "attention"
-        guard busy, liveInteraction == nil else { return nil }
-        let agent = catalog?.label ?? session.map { workbench.agentLabel($0.agentID, serverID: workbench.serverOf($0.id)) }
-        return L10n.shared.turnProgressTitle(kind: turn?.progress?.kind, agent: agent) ?? String(localized: "正在处理", bundle: .riffet)
+        workingFooter(
+            workbench: workbench, sessionID: sessionID, session: session,
+            catalog: catalog, resuming: resuming, liveInteraction: liveInteraction
+        )?.label
     }
 
     @MainActor
@@ -312,6 +340,65 @@ final class PagePresence {
             rows = rows.filter { ids.contains($0.key) }
         }
     }
+
+/// Bottom-of-transcript working indicator unified with Web (`WorkingIndicator`) and Android
+/// (`WorkingIndicator.kt`): pulsing accent liveness dot, status label, live elapsed clock, and
+/// rolling `tok/s` output speed.
+struct ConversationWorkingRow: View {
+    let label: String
+    let startedAt: Date?
+    let speed: SpeedTag?
+    @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulsing = false
+
+    var body: some View {
+        HStack(spacing: TranscriptRowMetrics.iconGap) {
+            Circle()
+                .fill(palette.accent)
+                .frame(width: TranscriptRowMetrics.dotSize, height: TranscriptRowMetrics.dotSize)
+                .opacity(reduceMotion ? 1 : (pulsing ? 0.35 : 1))
+                .frame(width: TranscriptRowMetrics.iconSlot)
+            HStack(spacing: 0) {
+                Text(label)
+                    .riffetFont(.label, weight: .medium)
+                    .foregroundStyle(palette.fg2)
+                    .lineLimit(1)
+                if let startedAt {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        let seconds = max(0, Int64(context.date.timeIntervalSince(startedAt)))
+                        if seconds > 0 {
+                            Text(" · " + formatElapsed(seconds: seconds))
+                                .riffetFont(.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(palette.fg4)
+                        }
+                    }
+                }
+                if let speed {
+                    Text(" · " + speed.label)
+                        .riffetFont(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(palette.fg4)
+                }
+            }
+            .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: TranscriptRowMetrics.rowHeight)
+        .onAppear {
+            guard !reduceMotion else { return }
+            // perf-rules: allow 仅在活跃运行底行渲染，回合结束即卸载
+            withAnimation(.easeInOut(duration: 1.05).repeatForever(autoreverses: true)) {
+                pulsing = true
+            }
+        }
+        .onDisappear { pulsing = false }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier("conversationWorking")
+    }
+}
 
 // MARK: - Local slash queries (/help /skills /mcp /usage /permissions)
 

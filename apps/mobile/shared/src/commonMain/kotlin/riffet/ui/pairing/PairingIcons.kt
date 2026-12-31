@@ -14,12 +14,14 @@ import androidx.compose.ui.unit.dp
  * icon pack, and the pack snapshots are built from upstream sources this repository doesn't vendor.
  */
 internal object PairingIcons {
+    /** Optically inset to 4..20 so its visual footprint balances `Close` in the top bar. */
     val ScanLine: ImageVector by lazy {
-        glyph("ScanLine", "M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10")
+        glyph("ScanLine", "M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M7.5 12h9")
     }
 
+    /** Clean clipboard glyph without a busy protruding arrow, crisp at 18dp. */
     val ClipboardPaste: ImageVector by lazy {
-        glyph("ClipboardPaste", "M9 2h6a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zM11 14h10M16 4h2a2 2 0 0 1 2 2v1.344M17 18l4-4-4-4M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 1.793-1.113")
+        glyph("ClipboardPaste", "M9 3h6a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2M9 12h6M9 16h4")
     }
 
     /** Lucide `server` and `wifi`. */

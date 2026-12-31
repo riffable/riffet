@@ -304,8 +304,12 @@ internal fun GroupField(
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     val s = surfaces
-    val base = if (mono) typography.input.copy(fontFamily = typography.monoFamily) else typography.input
+    val base = if (mono) typography.mono else typography.row
     val textStyle = base.copy(color = if (enabled) colors.fg else s.disabledContent)
+    val labelStyle = remember(typography.caption) {
+        typography.caption.copy(fontWeight = riffet.ui.theme.EmphasisWeight)
+    }
+    val placeholderColor = if (enabled) colors.fg3.copy(alpha = 0.65f) else s.disabledContent
     // The field's own taps are its: a blurOnTap page around it must not clear focus under the caret.
     val fieldSwipes = (if (singleLine) Modifier.horizontalSwipeChild() else Modifier).keepsFocusOnTap()
     BasicTextField(
@@ -317,20 +321,20 @@ internal fun GroupField(
         decorationBox = { inner ->
             Row(
                 Modifier.fillMaxWidth().heightIn(min = metrics.rowHeight)
-                    .padding(start = metrics.rowPadding, end = if (trailingIcon != null) metrics.controlInset / 3 else metrics.rowPadding),
+                    .padding(start = metrics.rowPadding, end = if (trailingIcon != null) 6.dp else metrics.rowPadding),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f).padding(vertical = metrics.rowPadding / 2)) {
-                    if (label != null) Text(label, style = typography.bodySmall, color = if (enabled) colors.fg3 else s.disabledContent,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = metrics.hairlineWidth * 2))
+                Column(Modifier.weight(1f).padding(vertical = 12.dp)) {
+                    if (label != null) Text(label, style = labelStyle, color = if (enabled) colors.fg3 else s.disabledContent,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 4.dp))
                     Box(contentAlignment = Alignment.CenterStart) {
-                        if (value.isEmpty() && placeholder != null) Text(placeholder, style = base.copy(color = if (enabled) colors.fg3 else s.disabledContent),
+                        if (value.isEmpty() && placeholder != null) Text(placeholder, style = base.copy(color = placeholderColor),
                             maxLines = if (singleLine) 1 else maxLines, overflow = TextOverflow.Ellipsis)
                         inner()
                     }
                 }
                 if (trailingIcon != null) Box(Modifier.sizeIn(minWidth = metrics.controlHeight, minHeight = metrics.controlHeight), contentAlignment = Alignment.Center) {
-                    CompositionLocalProvider(LocalContentColor provides if (enabled) colors.fg3 else s.disabledContent) { trailingIcon() }
+                    CompositionLocalProvider(LocalContentColor provides if (enabled) colors.fg2 else s.disabledContent) { trailingIcon() }
                 }
             }
         },

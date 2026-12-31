@@ -1376,7 +1376,7 @@ private fun rowStatus(session: Session, task: WorkItemSummary?, failedUnseen: Bo
     return when {
         session.state == SessionState.WAITING -> RowStatus(stringResource(Res.string.session_waiting_for_you), colors.warning)
         failedUnseen -> RowStatus(stringResource(Res.string.session_failed), colors.danger)
-        task != null -> RowStatus(stringResource(taskStatusLabel(task.status)), if (task.status == "review") colors.warning else null)
+        task != null && task.status != "done" -> RowStatus(stringResource(taskStatusLabel(task.status)))
         isActiveSession(session) -> RowStatus(when {
             since == null -> stringResource(when (session.state) {
                 SessionState.STARTING -> Res.string.session_state_starting

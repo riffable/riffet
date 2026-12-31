@@ -3,7 +3,6 @@ package riffet.ui.timeline
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -507,7 +506,7 @@ internal fun ProseDiffBlock(block: DisplayBlock.Diff, env: ProseRenderEnv) {
     val diffPreviewable = rememberPreviewableFiles(files, remember(diffCandidate) { listOfNotNull(diffCandidate) })
     val resolvedDiffPath = diffCandidate?.let { diffPreviewable[it] }
 
-    Column(Modifier.fillMaxWidth().clip(shape).border(designMetrics.hairlineWidth, colors.line, shape)) {
+    Column(Modifier.fillMaxWidth().clip(shape).background(colors.bgSubtle.copy(alpha = 0.45f))) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth().heightIn(min = 36.dp).background(colors.bgSubtle).padding(horizontal = 10.dp),
@@ -662,7 +661,7 @@ internal fun ProseDetailsBlock(block: DisplayBlock.Details, env: ProseRenderEnv)
     val shape = RoundedCornerShape(LocalInterfaceStyle.current.controlRadius)
     var open by rememberSaveable(block.id) { mutableStateOf(block.openDefault) }
 
-    Column(Modifier.fillMaxWidth().clip(shape).border(designMetrics.hairlineWidth, colors.line, shape)) {
+    Column(Modifier.fillMaxWidth().clip(shape).background(colors.bgSubtle)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -744,7 +743,7 @@ internal fun ProseMetricsBlock(block: DisplayBlock.Metrics) {
                 }
                 Column(
                     modifier = Modifier.widthIn(min = 104.dp).clip(shape).background(surfaces.card)
-                        .border(designMetrics.hairlineWidth, colors.lineSoft, shape).padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(item.label, style = TimelineTheme.type.caption, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -804,7 +803,6 @@ internal fun ProseArtifactBlock(block: DisplayBlock.Artifact, env: ProseRenderEn
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxWidth().clip(shape).background(surfaces.card)
-            .border(designMetrics.hairlineWidth, colors.line, shape)
             .clickable(role = Role.Button, onClickLabel = stringResource(Res.string.timeline_open_interactive_preview)) {
                 env.onOpenArtifact(block.path, block.href)
             }

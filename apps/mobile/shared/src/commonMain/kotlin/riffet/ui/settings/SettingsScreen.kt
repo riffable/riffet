@@ -417,7 +417,7 @@ internal fun SettingsPage(
 ) {
     val typography = LocalRiffetTypography.current
     CompositionLocalProvider(
-        LocalRiffetTypography provides typography.copy(subhead = typography.bodySmall, caption = typography.bodySmall),
+        LocalRiffetTypography provides typography.copy(subhead = typography.bodySmall),
         LocalSettingsSearchTarget provides searchTarget,
     ) {
         riffet.ui.design.GroupedSurfaces {
@@ -848,7 +848,7 @@ private fun EditorCommandPage(controller: SettingsController, onBack: () -> Unit
     EditPage(title, onBack, dirty = draft.trim() != saved, busy = state.saving, onSave = save) {
         state.error?.let { PageBanner(it, SettingsNoticeKind.ERROR); Spacer(Modifier.height(LocalInterfaceStyle.current.metrics.controlInset)) }
         SettingsGroup("") {
-            riffet.ui.design.GroupField(value = draft, onValueChange = { draft = it }, placeholder = "cursor", mono = true)
+            riffet.ui.design.GroupField(value = draft, onValueChange = { draft = it }, placeholder = "cursor")
         }
         SettingsFootnote(stringResource(Res.string.settings_editor_command_desc))
     }

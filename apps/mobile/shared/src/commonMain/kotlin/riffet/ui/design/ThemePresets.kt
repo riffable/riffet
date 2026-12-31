@@ -111,9 +111,8 @@ private val RiffetPreset = ThemePreset(
         dialogs = DialogRecipe(backend = ComponentBackend.SHARED),
         composer = ComposerRecipe(tonal = false, settingsSurface = false),
         // Plain pages are the palette's paper and a card on them is a quiet step of ink; grouped pages are a step
-        // darker so their raised cards read; floating chrome is the raised paper. Tone separates surfaces, so nothing
-        // is outlined and the only lines left are the soft ones between a card's rows.
-        surfaces = SurfaceRecipe(groupedPageMix = 0.03f, card = CardPresentation.STEPPED,
+        // darker so their raised cards read cleanly without card borders; floating chrome is the raised paper.
+        surfaces = SurfaceRecipe(groupedPageMix = 0.052f, card = CardPresentation.STEPPED,
             pressAlpha = 0.06f, transparentInput = false,
             navigationAlpha = 0.96f, scrimAlpha = 0.28f, tonalSecondary = false, accentThumb = false,
             softLines = true, neutralFills = true),

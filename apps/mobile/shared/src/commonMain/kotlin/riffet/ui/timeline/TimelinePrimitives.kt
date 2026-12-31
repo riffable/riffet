@@ -277,7 +277,7 @@ internal fun MessageMenuButton(
                 .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
                 .clickable(onClickLabel = moreActions, role = Role.Button) { open = true },
         ) {
-            Icon(RiffetIcons.Ellipsis, contentDescription = moreActions, tint = TimelineTheme.colors.fg3, modifier = Modifier.size(14.dp))
+            Icon(RiffetIcons.Ellipsis, contentDescription = moreActions, tint = TimelineTheme.colors.fg4, modifier = Modifier.size(13.dp))
         }
         RiffetDropdownMenu(
             expanded = open,
@@ -323,7 +323,7 @@ internal fun MessageMenuButton(
 }
 
 @Composable
-internal fun IconAction(icon: ImageVector, label: String, size: Dp, tint: Color? = null, swap: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun IconAction(icon: ImageVector, label: String, size: Dp, tint: Color? = null, iconSize: Dp = 14.dp, swap: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val motion = LocalRiffetMotion.current
     Box(
         contentAlignment = Alignment.Center,
@@ -336,10 +336,10 @@ internal fun IconAction(icon: ImageVector, label: String, size: Dp, tint: Color?
         if (swap) {
             // The icon changing in place (copy to check) cross-fades instead of snapping.
             Crossfade(targetState = icon to tinted, animationSpec = motion.short(), label = "icon") { (shown, color) ->
-                Icon(shown, contentDescription = label, tint = color, modifier = Modifier.size(14.dp))
+                Icon(shown, contentDescription = label, tint = color, modifier = Modifier.size(iconSize))
             }
         } else {
-            Icon(icon, contentDescription = label, tint = tinted, modifier = Modifier.size(14.dp))
+            Icon(icon, contentDescription = label, tint = tinted, modifier = Modifier.size(iconSize))
         }
     }
 }
@@ -619,7 +619,7 @@ private fun TextStyle.pieceOf(index: Int, count: Int): TextStyle {
  * the clipboard, so a tap visibly did something.
  */
 @Composable
-internal fun CopyTextButton(text: String, label: String? = null, size: Dp = 32.dp) {
+internal fun CopyTextButton(text: String, label: String? = null, size: Dp = 32.dp, tint: Color? = null, iconSize: Dp = 14.dp) {
     val clipboard = LocalClipboardManager.current
     val colors = TimelineTheme.colors
     val actionLabel = label ?: stringResource(Res.string.timeline_copy)
@@ -652,7 +652,8 @@ internal fun CopyTextButton(text: String, label: String? = null, size: Dp = 32.d
             icon = if (copied) RiffetIcons.Check else RiffetIcons.Copy,
             label = actionLabel,
             size = size,
-            tint = if (copied) colors.success else colors.fg3,
+            tint = if (copied) colors.success else tint ?: colors.fg3,
+            iconSize = iconSize,
             swap = true,
         ) {
             clipboard.setText(AnnotatedString(text))
@@ -685,7 +686,7 @@ internal fun SpeedLabel(tag: SpeedTag?, leadingDot: Boolean = true) {
         Text(
             text = tag.label,
             style = TimelineTheme.type.caption,
-            color = if (tag.estimated) colors.fg4 else colors.fg3,
+            color = colors.fg4,
         )
     }
 }

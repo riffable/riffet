@@ -54,13 +54,14 @@ private fun rememberIconPainter(imageVector: ImageVector, strokeWidth: Dp?): Pai
         imageVector.name == "RiffetMenu" -> "Menu"
         else -> null // Brand and Agent marks keep their own identity.
     }
+    val constantStroke = key != null || imageVector.name.startsWith("Pairing")
     val pack = key?.let { LocalIconVectors.current[it] }
     val brandPainter = AgentMarks.painter(imageVector)
     val density = LocalDensity.current.density
     val resolvedStroke = strokeWidth?.takeIf { it.isSpecified && it > 0.dp }?.value
-    // Lucide's own strokes keep a constant dp width; a pack's replacement glyph is drawn as its author made it.
-    val fixed = remember(imageVector, density, resolvedStroke, pack != null || key == null) {
-        if (pack == null && key != null) ConstantStrokePainter.of(imageVector, density, resolvedStroke) else null
+    // Stroked glyphs keep a constant dp width; a pack's replacement glyph is drawn as its author made it.
+    val fixed = remember(imageVector, density, resolvedStroke, pack != null || !constantStroke) {
+        if (pack == null && constantStroke) ConstantStrokePainter.of(imageVector, density, resolvedStroke) else null
     }
     // One call site: switching packs swaps the painter, not the node. A VectorPainter can only be
     // made by this composable, so it always runs; while [fixed] draws, it holds an empty vector.

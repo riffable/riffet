@@ -67,13 +67,13 @@ internal fun AddProviderPage(controller: SettingsController, backendId: NativeBa
             }
             GroupField(value = name, onValueChange = { name = it }, label = stringResource(Res.string.settings_name), placeholder = backendLabel(backendId), enabled = !busy)
             if (choice != "login" && (entry == null || "apiEndpoint" in entry.overridable)) {
-                GroupField(value = apiEndpoint, onValueChange = { apiEndpoint = it }, label = stringResource(Res.string.settings_service_address), placeholder = endpointPlaceholder(backendId), enabled = !busy, mono = true)
+                GroupField(value = apiEndpoint, onValueChange = { apiEndpoint = it }, label = stringResource(Res.string.settings_service_address), placeholder = endpointPlaceholder(backendId), enabled = !busy)
             }
             if (custom && backendId == NativeBackendId.PI) {
                 SettingsChoiceRow("API", apiProtocols, apiProtocol, enabled = !busy) { apiProtocol = it }
             }
             if (choice != "login" && (entry == null || "apiKey" in entry.overridable)) {
-                GroupField(value = apiKey, onValueChange = { apiKey = it }, label = "API Key", placeholder = stringResource(Res.string.settings_api_key_placeholder), enabled = !busy, mono = true, password = true)
+                GroupField(value = apiKey, onValueChange = { apiKey = it }, label = "API Key", placeholder = stringResource(Res.string.settings_api_key_placeholder), enabled = !busy, password = true)
             }
         }
         if (custom) endpointHint(backendId)?.let { SettingsFootnote(it) }

@@ -26,16 +26,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import riffet.ui.focus.SelectableText
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
+import riffet.ui.theme.EmphasisWeight
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 
@@ -54,6 +58,11 @@ internal enum class NoticeKind { INFO, SUCCESS, WARNING, ERROR }
  * Session blockage uses [actions] below the message for the server's available exits.
  * One notice per state: what a card, a row or the top bar already says is not repeated here.
  */
+private val NoticeLineHeightStyle = LineHeightStyle(
+    alignment = LineHeightStyle.Alignment.Center,
+    trim = LineHeightStyle.Trim.None,
+)
+
 @Composable
 internal fun Notice(
     message: String,
@@ -63,7 +72,7 @@ internal fun Notice(
     action: String? = null,
     onAction: (() -> Unit)? = null,
     actionEnabled: Boolean = true,
-    background: Color = LocalRiffetSurfaces.current.card,
+    background: Color = Color.Unspecified,
     maxLines: Int = Int.MAX_VALUE,
     onOverflow: ((Boolean) -> Unit)? = null,
     selectable: Boolean = false,
@@ -71,6 +80,7 @@ internal fun Notice(
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
+    val s = LocalRiffetSurfaces.current
     val type = LocalRiffetTypography.current
     val (icon, tone) = when (kind) {
         NoticeKind.INFO -> RiffetIcons.Info to colors.fg3
@@ -78,50 +88,99 @@ internal fun Notice(
         NoticeKind.WARNING -> RiffetIcons.Warning to colors.warning
         NoticeKind.ERROR -> RiffetIcons.Error to colors.danger
     }
+    // Whisper-soft semantic tint separates alerts from plain grouped cards without adding borders.
+    val surfaceBackground = if (background != Color.Unspecified) background else when (kind) {
+        NoticeKind.ERROR -> lerp(s.card, colors.danger, if (s.dark) 0.16f else 0.065f)
+        NoticeKind.WARNING -> lerp(s.card, colors.warning, if (s.dark) 0.16f else 0.08f)
+        NoticeKind.SUCCESS -> lerp(s.card, colors.accent, if (s.dark) 0.15f else 0.065f)
+        NoticeKind.INFO -> s.card
+    }
     val actionable = action != null && onAction != null
-    val verticalPadding = metrics.controlInset * 2 / 3
+    val compact = actionable && ((title == null && actions == null) || maxLines == 1)
+    val verticalPadding = if (compact) 10.dp else 14.dp
+    val titleStyle = remember(type.label) {
+        type.label.copy(fontWeight = EmphasisWeight, lineHeightStyle = NoticeLineHeightStyle)
+    }
+    val messageStyle = remember(type.bodySmall, title != null) {
+        type.bodySmall.copy(
+            lineHeight = if (title != null) 19.sp else type.bodySmall.lineHeight,
+            lineHeightStyle = NoticeLineHeightStyle,
+        )
+    }
+    val firstLineHeight = with(LocalDensity.current) {
+        messageStyle.lineHeight.toDp()
+    }
+    val iconSize = if (title != null) metrics.buttonIconSize else metrics.smallIconSize
     var expanded by remember(message, title) { mutableStateOf(false) }
     var clipped by remember(message, title) { mutableStateOf(false) }
     val effectiveMaxLines = if (expanded) Int.MAX_VALUE else maxLines
     val toggleExpand = onOverflow == null && maxLines < Int.MAX_VALUE && (clipped || expanded)
-    Row(
-        modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(metrics.groupRadius))
-            .background(background)
-            .then(if (toggleExpand) Modifier.clickable(role = Role.Button) { expanded = !expanded } else Modifier)
-            .padding(
-                start = metrics.rowPadding,
-                end = if (actionable) metrics.controlInset else metrics.rowPadding,
-                top = verticalPadding,
-                bottom = verticalPadding,
-            ),
-        verticalAlignment = if (actionable && title == null && actions == null) Alignment.CenterVertically else Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(metrics.controlInset * 3 / 4),
-    ) {
-        // The icon sits on the first line of text; the line height is the body-small one.
-        Box(Modifier.height(with(LocalDensity.current) { type.bodySmall.lineHeight.toDp() }), contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null, tint = tone, modifier = Modifier.size(metrics.smallIconSize))
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (title != null) Text(title, style = type.label, color = colors.fg, maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
-            val messageContent: @Composable () -> Unit = {
-                Text(
-                    message,
-                    style = type.bodySmall,
-                    color = if (title != null) colors.fg2 else colors.fg,
-                    maxLines = effectiveMaxLines,
-                    overflow = TextOverflow.Ellipsis,
-                    onTextLayout = {
-                        clipped = it.hasVisualOverflow
-                        onOverflow?.invoke(it.hasVisualOverflow)
-                    },
-                )
+    val messageContent: @Composable () -> Unit = {
+        Text(
+            message,
+            style = messageStyle,
+            color = if (title != null) colors.fg2 else colors.fg,
+            maxLines = effectiveMaxLines,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = {
+                clipped = it.hasVisualOverflow
+                onOverflow?.invoke(it.hasVisualOverflow)
+            },
+        )
+    }
+    val containerModifier = modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(metrics.groupRadius))
+        .background(surfaceBackground)
+        .then(if (toggleExpand) Modifier.clickable(role = Role.Button) { expanded = !expanded } else Modifier)
+        .padding(
+            start = metrics.rowPadding,
+            end = if (actionable) metrics.controlInset else metrics.rowPadding,
+            top = verticalPadding,
+            bottom = verticalPadding,
+        )
+    if (title != null) {
+        // Icon shares a CenterVertically row with the title so OEM font metrics and font scaling
+        // never push the icon off-center; the body spans the full card width cleanly underneath.
+        Row(
+            modifier = containerModifier,
+            verticalAlignment = if (compact) Alignment.CenterVertically else Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(metrics.controlInset),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(icon, contentDescription = null, tint = tone, modifier = Modifier.size(iconSize))
+                    Text(
+                        title,
+                        style = titleStyle,
+                        color = colors.fg,
+                        maxLines = if (expanded) Int.MAX_VALUE else 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (selectable) SelectableText(content = messageContent) else messageContent()
+                if (actions != null) actions()
             }
-            if (selectable) SelectableText(content = messageContent) else messageContent()
-            if (actions != null) actions()
+            if (action != null && onAction != null) NoticeActionLink(text = action, enabled = actionEnabled, onClick = onAction)
         }
-        if (action != null && onAction != null) NoticeActionLink(text = action, enabled = actionEnabled, onClick = onAction)
+    } else {
+        Row(
+            modifier = containerModifier,
+            verticalAlignment = if (compact) Alignment.CenterVertically else Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(metrics.controlInset),
+        ) {
+            Box(Modifier.height(firstLineHeight), contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, tint = tone, modifier = Modifier.size(iconSize))
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (selectable) SelectableText(content = messageContent) else messageContent()
+                if (actions != null) actions()
+            }
+            if (action != null && onAction != null) NoticeActionLink(text = action, enabled = actionEnabled, onClick = onAction)
+        }
     }
 }
 
