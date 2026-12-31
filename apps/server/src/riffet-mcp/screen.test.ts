@@ -926,7 +926,7 @@ it('opens only a unique Android destination, then binds control waits and label 
     const { rpc, session } = b.mcp(phone.id);
     const call = (name: string, args: object) => rpc('tools/call', { name, arguments: args });
     expect((await call('device_open', { app: 'Twin' })).structuredContent.result.candidates).toHaveLength(2);
-    for (const url of ['intent://a', 'https://bad@host.test', 'https://a.test\\@b.test', 'https://%65xample.org:']) {
+    for (const url of ['intent://a', 'https://bad@host.test', 'https://a.test\\@b.test', 'https://%65xample.org:']) { // privacy: allow fake authorities in URL validation fixtures
       expect((await call('device_open', { app: 'one', url })).isError).toBe(true);
     }
     expect(phone.calls).toHaveLength(1);

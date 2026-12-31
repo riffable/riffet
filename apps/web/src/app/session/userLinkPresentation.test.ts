@@ -98,7 +98,7 @@ describe('isBareWebAutolink (AST guard against false positives)', () => {
     expect(isBareWebAutolink('https://example.com/docs/intro', 'https://example.com/docs/intro')).toBe(false);
     expect(isBareWebAutolink('http://localhost:4337/sessions/1', 'http://localhost:4337/sessions/1')).toBe(false);
     expect(isBareWebAutolink('http://127.0.0.1:8080/health', 'http://127.0.0.1:8080/health')).toBe(false);
-    expect(isBareWebAutolink('mailto:test@acme.io', 'mailto:test@acme.io')).toBe(false);
+    expect(isBareWebAutolink('mailto:test@acme.io', 'mailto:test@acme.io')).toBe(false); // privacy: allow reserved mailto fixture
     expect(isBareWebAutolink('sandbox:/tmp/a.txt', 'sandbox:/tmp/a.txt')).toBe(false);
   });
 });

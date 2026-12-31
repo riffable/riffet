@@ -87,7 +87,7 @@ class ScreenConditionsTest {
         assertEquals(url, address(bar.copy(resourceId = "com.sec.android.app.sbrowser:id/location_bar_edit_text"), samsung))
         val port = "https://example.org:443"
         assertEquals(port, address(bar.copy(text = port)))
-        for (bad in listOf("example.org", "http://example.org", "https://example.org.bad", "https://example.org@other.org",
+        for (bad in listOf("example.org", "http://example.org", "https://example.org.bad", "https://example.org@other.org", // privacy: allow reserved URL parsing fixtures
             "https://other.org/?url=$url", "https://example.org:444", "$url…", url + "x".repeat(500))) {
             assertFailsWith<ConditionFailure> { address(bar.copy(text = bad)) }
         }
