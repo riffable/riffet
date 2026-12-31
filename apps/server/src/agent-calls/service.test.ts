@@ -60,7 +60,17 @@ describe('AgentCallService', () => {
       }]);
       const progress = await read(first.headers.etag);
       expect(progress.statusCode).toBe(200);
+      h.progress.set(call, [
+        { kind: 'assistant', text: 'Checking the diff', turn: run.id, key: 'answer', pos: 1, seq: 1, rev: 1,
+          event: { type: 'agent_message_chunk', data: {}, createdAt: run.createdAt, lastAt: run.createdAt, sourceIds: [] } },
+        { kind: 'tool', turn: run.id, key: 'partial-command', pos: 2, seq: 2, rev: 1,
+          event: { type: 'tool_call', data: { status: 'in_progress' }, createdAt: run.createdAt, lastAt: run.createdAt, sourceIds: [] } },
+      ]);
       expect(progress.json().calls).toMatchObject([{ id: call, latest: 'Checking the diff' }]);
+
+      const partial = await read(progress.headers.etag);
+      expect(partial.statusCode).toBe(304);
+      expect(partial.body).toBe('');
 
       const command = `cd /tmp/work && rg "CallResults" apps/server/src/agent-calls`;
       h.progress.set(call, [{

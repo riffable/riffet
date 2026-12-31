@@ -30,7 +30,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
-- Agent call rows keep the called Agent’s identity instead of repeated spinners. Open a call directly from its row, expand the full request or reply separately, and read concise progress instead of raw commands.
+- Agent call rows keep the called Agent’s identity instead of repeated spinners. Open calls directly, expand full requests or replies without losing progress, and read concise tool summaries instead of raw commands.
 - Claude Code terminals now start in fullscreen mode by default when no TUI mode is configured, keeping the prompt anchored at the bottom without leaving blank space underneath.
 - Switching away from an Agent terminal no longer leaves follow-up messages queued and waiting for terminal input.
 

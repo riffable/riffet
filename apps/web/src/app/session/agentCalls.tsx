@@ -79,7 +79,7 @@ interface CallsSource extends CallsIndex {
   projectId: string;
   /** The called conversation currently visible beside this one, if any. */
   activeCallId?: string;
-  open(callId: string): void;
+  open?: (callId: string) => void;
   /** A row that names no known call yet asks for the list again. */
   refresh(): void;
   /** An active row can arrive before the call list includes it. */
@@ -162,7 +162,7 @@ export function AgentCallsProvider({ sessionId, projectId, activeCallId, onOpenS
     setMissing(count => count + 1);
     return () => setMissing(count => count - 1);
   }, []);
-  const open = useCallback((id: string) => openRef.current?.(id), []);
+  const open = useMemo(() => onOpenSession ? (id: string) => openRef.current?.(id) : undefined, [onOpenSession]);
   useEffect(() => () => {
     if (lastAsk.current?.sessionId === sessionId) lastAsk.current = undefined;
     if (inFlight.current?.sessionId === sessionId) {
@@ -188,7 +188,7 @@ export function AgentCallsProvider({ sessionId, projectId, activeCallId, onOpenS
     ...calls,
     projectId,
     ...(activeCallId ? { activeCallId } : {}),
-    open,
+    ...(open ? { open } : {}),
     refresh: ask,
     watchMissing,
   }), [calls, projectId, activeCallId, open, ask, watchMissing]);
@@ -276,7 +276,7 @@ export const AgentCallRow = memo(function AgentCallRow({ item, stale }: { item: 
     rowActive={rowActive} current={Boolean(call && source?.activeCallId && call.id === source.activeCallId)} projectId={source?.projectId} open={source?.open} refresh={source?.refresh} />;
 });
 
-export const AgentCallCard = memo(function AgentCallCard({ itemKey, kind, call, input, output, status, rowActive, current, projectId, open, refresh }: {
+export const AgentCallCard = memo(function AgentCallCard({ itemKey, kind, call, input, output, status, rowActive, current, projectId, open, onStop, refresh }: {
   itemKey: string;
   kind: 'call' | 'wait';
   call?: AgentCall;
@@ -287,6 +287,8 @@ export const AgentCallCard = memo(function AgentCallCard({ itemKey, kind, call, 
   current?: boolean;
   projectId?: string;
   open?: (id: string) => void;
+  /** Specimens supply a no-op; live cards use the real stop request. */
+  onStop?: (callId: string) => void | Promise<void>;
   refresh?: () => void;
 }) {
   const { t } = useLingui();
@@ -303,7 +305,6 @@ export const AgentCallCard = memo(function AgentCallCard({ itemKey, kind, call, 
   const memberId = call?.memberId ?? rawMemberId;
   const member = memberId ? teamMembers.find(item => item.id === memberId) : undefined;
   const backend = call?.backendId ?? (!rawMemberId ? (rawAgent?.split('/')[0] as NativeBackendId | undefined) : undefined);
-  // A follow-up names what it asked this time; a settled wait previews the reply; fallback is the call's title.
   const fullPrompt = str(input?.prompt)?.trim();
   const fullAnswer = kind === 'wait' ? str(output?.answer)?.trim() : undefined;
   const answerPreview = fullAnswer ? firstReadableLine(fullAnswer) : undefined;
@@ -317,7 +318,7 @@ export const AgentCallCard = memo(function AgentCallCard({ itemKey, kind, call, 
   const previewText = kind === 'wait' ? fullAnswer : fullPrompt;
   const callId = call?.id ?? str(output?.call) ?? str(input?.call);
   const canOpen = Boolean(open && callId);
-  const canExpand = Boolean(previewText);
+  const canExpand = Boolean(previewText || (call && (running || state === 'input-required')));
   const statusBadge = state === 'input-required'
     ? <span className="text-xs text-warning">{t`等你确认`}</span>
     : state === 'cancelled'
@@ -329,7 +330,7 @@ export const AgentCallCard = memo(function AgentCallCard({ itemKey, kind, call, 
     if (!call || stopping) return;
     setStopping(true);
     try {
-      await api.cancelSession(call.id);
+      await (onStop ? onStop(call.id) : api.cancelSession(call.id));
       refresh?.();
     } catch (error) {
       toast.error(errorMessage(error, t`无法停止回复`));
@@ -341,30 +342,31 @@ export const AgentCallCard = memo(function AgentCallCard({ itemKey, kind, call, 
   return (
     <div data-agent-call={callId && itemKey} className="flex min-w-0 flex-col">
       <div className="flex min-w-0 items-center">
-        <Disclosure
-          touchCompact
-          opensPage={canOpen}
-          showChevron={!canExpand}
-          current={canOpen && current}
-          expandable={!canOpen && canExpand}
-          failed={state === 'failed'}
-          icon={member ? <MemberAvatar member={member} size={16} /> : backend ? <AgentLogo backend={backend} size={14} /> : <StatusDot tone={state === 'failed' ? 'danger' : 'idle'} />}
-          title={title}
-          detail={name}
-          inline={state === 'failed' ? <RowOutcome failed /> : undefined}
-          status={statusBadge}
-          open={expanded}
-          onToggle={() => {
-            if (open && callId) open(callId);
-            else if (canExpand) setExpanded(value => !value);
-          }}
-        />
+        <div className="min-w-0 flex-1">
+          <Disclosure
+            touchCompact
+            opensPage={canOpen}
+            showChevron={!canExpand}
+            current={canOpen && current}
+            expandable={!canOpen && canExpand}
+            icon={member ? <MemberAvatar member={member} size={16} /> : backend ? <AgentLogo backend={backend} size={14} /> : <StatusDot tone={state === 'failed' ? 'danger' : 'idle'} />}
+            title={title}
+            detail={name}
+            inline={state === 'failed' ? <RowOutcome failed /> : undefined}
+            status={statusBadge}
+            open={expanded}
+            onToggle={() => {
+              if (open && callId) open(callId);
+              else if (canExpand) setExpanded(value => !value);
+            }}
+          />
+        </div>
         {canOpen && canExpand && (
           <Tip label={expanded ? t`收起` : kind === 'wait' ? t`查看回复` : t`查看请求`}>
             <Button
               size="icon-xs"
               variant="quiet"
-              className="shrink-0 text-fg-4"
+              className="shrink-0 text-fg-4 no-hover:min-h-11 no-hover:min-w-11"
               aria-label={expanded ? t`收起` : kind === 'wait' ? t`查看回复` : t`查看请求`}
               aria-expanded={expanded}
               onClick={() => setExpanded(value => !value)}
@@ -376,7 +378,8 @@ export const AgentCallCard = memo(function AgentCallCard({ itemKey, kind, call, 
       </div>
       {canExpand && <Collapse open={expanded}>
         <div className="ml-6 mb-1.5 mt-1 flex min-w-0 flex-col gap-1.5 rounded-container bg-subtle/50 px-3 py-2.5">
-          <p className="max-h-48 min-w-0 overflow-y-auto whitespace-pre-wrap break-words pr-2 text-sm leading-6 text-fg-2 select-text">{previewText}</p>
+          {previewText && <p className="max-h-48 min-w-0 overflow-y-auto whitespace-pre-wrap break-words pr-2 text-sm leading-6 text-fg-2 select-text">{previewText}</p>}
+          {latest && <p className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words text-xs text-fg-3 select-text">{latest}</p>}
           {call && (running || state === 'input-required') && (
             <div className="flex justify-end">
               <Button size="xs" variant="danger-ghost" busy={stopping} onClick={() => void stopCall()}>

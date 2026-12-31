@@ -246,5 +246,7 @@ function toolLine(row: Extract<TimelineRow, { kind: 'tool' }>): string {
   // The raw title can be an entire shell command. Reuse the transcript's concise action and object
   // instead of making the caller read the callee's command, output, or inline script all over again.
   const title = typeof data.title === 'string' ? data.title : undefined;
-  return formatToolPresentationText(describeToolRow(data, title ?? ''));
+  const presentation = describeToolRow(data, title ?? '');
+  if (!presentation.primary.trim()) return '';
+  return formatToolPresentationText(presentation);
 }

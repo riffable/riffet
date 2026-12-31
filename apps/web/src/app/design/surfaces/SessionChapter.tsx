@@ -297,10 +297,10 @@ function AgentCalls() {
   return (
     <div className="flex flex-col gap-6">
       <Specimen name="AgentCallRow" prop="working">
-        <div className="w-full"><AgentCallCard itemKey="call-design-working" kind="call" call={CALLEE} input={{ agent: 'codex', prompt: CALL_PROMPT }} status="in_progress" rowActive projectId="design" open={() => {}} /></div>
+        <div className="w-full"><AgentCallCard itemKey="call-design-working" kind="call" call={CALLEE} input={{ agent: 'codex', prompt: CALL_PROMPT }} status="in_progress" rowActive projectId="design" onStop={() => {}} open={() => {}} /></div>
       </Specimen>
       <Specimen name="AgentCallRow" prop="input-required">
-        <div className="w-full"><AgentCallCard itemKey="call-design-waiting" kind="call" call={{ ...CALLEE, state: 'input-required', latest: undefined }} input={{ agent: 'codex', prompt: CALL_PROMPT }} status="in_progress" rowActive projectId="design" open={() => {}} /></div>
+        <div className="w-full"><AgentCallCard itemKey="call-design-waiting" kind="call" call={{ ...CALLEE, state: 'input-required', latest: undefined }} input={{ agent: 'codex', prompt: CALL_PROMPT }} status="in_progress" rowActive projectId="design" onStop={() => {}} open={() => {}} /></div>
       </Specimen>
       <Specimen name="AgentCallRow" prop="replied">
         <div className="w-full"><AgentCallCard itemKey="call-design-replied" kind="wait" call={CALLEE} output={{ call: CALLEE.id, agent: 'Codex', state: 'completed',
