@@ -49,7 +49,7 @@ export interface MenuActions {
   /** Shows a commit in the bottom panel. */
   showCommit(hash: string, path?: string): void;
   closeAnnotations(): void;
-  quote(path: string, line?: number): void;
+  quote(path: string, line?: number, text?: string): void;
   annotate(path: string): void;
   /** The file has uncommitted changes (it is in the Commit window). */
   changed(path: string): boolean;
@@ -225,6 +225,16 @@ export function codeMenu(a: MenuActions, path: string, at: CodeMenuAt, scope: re
     gitMenu(a, path),
     sep,
     a.canQuote ? item(m.menu.quoteLine, () => a.quote(path, at.line), { icon: a.icon('text-quote') }) : undefined,
+    a.canQuote && (selected || symbol) ? {
+      kind: 'submenu',
+      label: m.tools.agent,
+      icon: a.icon('sparkles'),
+      entries: tidy([
+        selected ? item(m.agent.explainSelection, () => a.quote(path, at.line, `Explain this code:\n${selected}`)) : undefined,
+        selected ? item(m.agent.refactorSelection, () => a.quote(path, at.line, `Suggest a clean refactor for this code:\n${selected}`)) : undefined,
+        symbol ? item(m.agent.askAboutSymbol(symbol.word), () => a.quote(path, symbol.line, `Explain \`${symbol.word}\` and its usages`)) : undefined,
+      ].filter((entry): entry is MenuEntry => Boolean(entry))),
+    } : undefined,
   ].filter((entry): entry is MenuEntry => Boolean(entry)));
 }
 

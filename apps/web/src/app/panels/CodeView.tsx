@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { Compartment, EditorSelection, EditorState, StateEffect, StateField, type Extension, type Range } from '@codemirror/state';
 import { Decoration, EditorView, highlightActiveLine, keymap, lineNumbers, type DecorationSet } from '@codemirror/view';
@@ -9,12 +9,14 @@ import {
 } from '@codemirror/search';
 import { unifiedMergeView } from '@codemirror/merge';
 import { bracketMatching, foldAll, foldCode, foldedRanges, foldState, unfoldAll, unfoldCode } from '@codemirror/language';
-import type { FilePreview } from '@contracts';
+import type { CodeOutlineItem, FilePreview, GitLineChange } from '@contracts';
 import type { PromptContextReference } from '@/lib/api';
 import { codeTokens } from '@/lib/code-tokens';
-import { blameGutter, changeGutter, type BlameView } from './codeGutters';
+import { blameGutter, changeGutter, readChangeHunks, type BlameView, type ChangeHunk } from './codeGutters';
 import { codeFoldingExtension } from './codeFolding';
+import { codeDecorationsExtension } from './codeDecorations';
 import { detectIndent, ideEditingExtensions, indentExtension, type CodeIndent } from './codeEditing';
+import { CodeInlineDiffPopover } from './CodeInlineDiffPopover';
 import { CodeSearchBar, SEARCH_SCROLL_MARGIN, codeSearchTheme, countSearchMatches, type CodeSearchSnapshot } from './CodeSearchBar';
 import { editorSessions } from './editorSessions';
 import { fileDrafts } from './fileDrafts';
@@ -44,6 +46,12 @@ export interface CodeTarget { line?: number | undefined; column?: number | undef
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 const FLASH_MS = 1800;
+/** Delay before `onSymbolHover` fires while holding ⌘/Ctrl over an identifier. */
+const HOVER_DELAY_MS = 180;
+/** Maximum search match ticks painted on the overview ruler. */
+const MAX_RULER_MATCHES = 200;
+/** Maximum nested declaration levels pinned in the sticky scroll header. */
+const MAX_STICKY_DEPTH = 3;
 /** Tokens are worked out again this long after the last keystroke; until then the old ones move with the text. */
 const RETOKENIZE_MS = 250;
 /** ⌘ on a Mac, Ctrl elsewhere: the key that turns an identifier into a link, as in IDEs. */
@@ -62,6 +70,22 @@ function draftProjectOf(key: string | undefined, path: string): string | undefin
   return start > 1 && end > start && key.slice(end + 1) === path ? key.slice(start, end) : undefined;
 }
 
+/** Outer declarations strictly enclosing `topLine`, outermost first, capped at `MAX_STICKY_DEPTH`. */
+function stickyScopesAt(items: readonly CodeOutlineItem[] | undefined, topLine: number): CodeOutlineItem[] {
+  if (!items?.length || topLine <= 1) return [];
+  const chain: CodeOutlineItem[] = [];
+  let level: readonly CodeOutlineItem[] | undefined = items;
+  while (level?.length && chain.length < MAX_STICKY_DEPTH) {
+    const found: CodeOutlineItem | undefined = level.find(
+      (item) => item.endLine !== undefined && item.line < topLine && topLine <= item.endLine,
+    );
+    if (!found) break;
+    chain.push(found);
+    level = found.children;
+  }
+  return chain;
+}
+
 const themeCompartment = new Compartment();
 const editCompartment = new Compartment();
 const indentCompartment = new Compartment();
@@ -71,6 +95,7 @@ const changesCompartment = new Compartment();
 const blameCompartment = new Compartment();
 const readingCompartment = new Compartment();
 const foldingCompartment = new Compartment();
+const decorationsCompartment = new Compartment();
 const sessionFields = { history: historyField, folds: foldState };
 
 const setSyntax = StateEffect.define<DecorationSet>();
@@ -141,6 +166,7 @@ function selectionStatsOf(state: EditorState): CodeSelectionStats {
 export function CodeView({
   preview, text = preview.content, editing = false, caret = false, folding = false, wordWrap = false, indent, stateKey,
   original, baseline, blame, onBlameCommit, target, command,
+  outline, stickyScroll = false, colorHints = false, onSymbolHover, onRevertChange,
   onReference, onSymbol, onMenu, onTopLine, onViewport, onCaret, onSelectionStats, onChange, onSave, onSaveAll, onEscape,
 }: {
   preview: FilePreview;
@@ -169,6 +195,16 @@ export function CodeView({
   onBlameCommit?: (hash: string) => void;
   target?: CodeTarget | undefined;
   command?: CodeCommand | undefined;
+  /** File declarations used for sticky scroll headers. */
+  outline?: readonly CodeOutlineItem[] | undefined;
+  /** Pins enclosing declarations at the top of the viewport while scrolling. */
+  stickyScroll?: boolean;
+  /** Draws subtle indent guides and inline color swatches for hex/ARGB color literals. */
+  colorHints?: boolean;
+  /** Called when holding ⌘/Ctrl and hovering an identifier (`null` when leaving). */
+  onSymbolHover?: (at: SymbolAt | null, point: { x: number; y: number }) => void;
+  /** Reverts one changed hunk clicked in the inline Git change gutter. */
+  onRevertChange?: (change: GitLineChange) => Promise<void> | void;
   onReference?: (reference: PromptContextReference) => void;
   /**
    * With it, every right-click in the text or on the line numbers is the caller's (the browser's menu never
@@ -199,9 +235,15 @@ export function CodeView({
   const stores = useOptionalStores();
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | undefined>(undefined);
+  const editorPath = useRef<string | undefined>(undefined);
   const [searchUi, setSearchUi] = useState<{ view: EditorView; snapshot: CodeSearchSnapshot } | null>(null);
   const [replaceOpen, setReplaceOpen] = useState(false);
   const [searchFocus, setSearchFocus] = useState<{ target: 'find' | 'replace'; token: number }>({ target: 'find', token: 0 });
+  const [topLineState, setTopLineState] = useState(1);
+  const [cursorLine, setCursorLine] = useState(1);
+  const [docLineCount, setDocLineCount] = useState(() => Math.max(1, normalizeLines(text).split('\n').length));
+  const [docTick, setDocTick] = useState(0);
+  const [inlineDiff, setInlineDiff] = useState<{ hunk: ChangeHunk; point: { x: number; y: number } } | null>(null);
   const searchFocusCounter = useRef(0);
   const openCodeSearch = (targetView: EditorView, withReplace: boolean): boolean => {
     const main = targetView.state.selection.main;
@@ -244,6 +286,8 @@ export function CodeView({
   reference.current = onReference;
   const symbol = useRef(onSymbol);
   symbol.current = onSymbol;
+  const symbolHover = useRef(onSymbolHover);
+  symbolHover.current = onSymbolHover;
   const topLine = useRef(onTopLine);
   topLine.current = onTopLine;
   const viewport = useRef(onViewport);
@@ -256,8 +300,11 @@ export function CodeView({
   selectionStats.current = onSelectionStats;
   const reading = useRef({ caret, folding });
   reading.current = { caret, folding };
+  const colorHintsRef = useRef(colorHints);
+  colorHintsRef.current = colorHints;
   const baselineRef = useRef(baseline);
   baselineRef.current = baseline;
+  const appliedBaseline = useRef<string | undefined>(undefined);
   const blameRef = useRef(blame);
   blameRef.current = blame;
   const blameCommit = useRef(onBlameCommit);
@@ -270,6 +317,13 @@ export function CodeView({
     menu.current({ line, column: 1, gutter: true, ...(hash ? { blame: hash } : {}) }, { x: event.clientX, y: event.clientY });
     return true;
   });
+  const handleHunkClickRef = useRef((hunk: ChangeHunk, point: { x: number; y: number }) => {
+    setInlineDiff({ hunk, point });
+  });
+  const changeGutterExtension = (value: string | undefined): Extension => changeGutter(
+    value,
+    (hunk, point) => handleHunkClickRef.current(hunk, point),
+  );
   const callbacks = useRef({ onChange, onSave, onSaveAll, onEscape });
   callbacks.current = { onChange, onSave, onSaveAll, onEscape };
   const editingRef = useRef(editing);
@@ -283,8 +337,28 @@ export function CodeView({
   indentRef.current = resolvedIndent;
   const wordWrapRef = useRef(wordWrap);
   wordWrapRef.current = wordWrap;
+  const initialTargetRef = useRef(target);
+  initialTargetRef.current = target;
   /** True when the current mount restored its exact scroll offset from `editorSessions`. */
   const restoredScroll = useRef(false);
+  /** True while async scroll/target restoration is settling; suppresses premature line-1 reports. */
+  const pendingScrollRestore = useRef(false);
+  /**
+   * Last observed scroll offset while `view.scrollDOM` was still connected to the document.
+   * React 18+ detaches DOM nodes before running passive `useEffect` cleanups, which zeroes
+   * `scrollDOM.scrollTop` in the browser; capturing live + in `useLayoutEffect` cleanup keeps it intact.
+   */
+  const lastScrollRef = useRef<{ top: number; left: number }>({ top: 0, left: 0 });
+  useLayoutEffect(() => () => {
+    const view = editor.current;
+    if (view && view.scrollDOM.isConnected && !pendingScrollRestore.current) {
+      lastScrollRef.current = { top: view.scrollDOM.scrollTop, left: view.scrollDOM.scrollLeft };
+    }
+  }, [preview.path, stateKey]);
+  /** Cancels an in-flight session scroll restoration when an explicit jump target takes over. */
+  const cancelScrollRestore = useRef<(() => void) | undefined>(undefined);
+  /** Reports the current visible top line and viewport once scroll restoration settles. */
+  const reportViewRef = useRef<(() => void) | undefined>(undefined);
   /** Starts the document over from `text`, as a file read again; set while a view exists. */
   const rebuild = useRef<((text: string) => void) | undefined>(undefined);
   const mergeLabels = useRef({ accept: '', reject: '' });
@@ -336,7 +410,8 @@ export function CodeView({
     ];
   };
   /** After the change marks, so the chevrons sit against the text as an IDE's do. */
-  const foldingExtension = (): Extension => (reading.current.folding ? codeFoldingExtension({ unfold: foldLabel.current }) : []);
+  const foldingExtension = (): Extension => (reading.current.folding ? codeFoldingExtension({ unfold: foldLabel.current, path: preview.path }) : []);
+  const decorationsExtension = (): Extension => (colorHintsRef.current ? codeDecorationsExtension({ path: preview.path }) : []);
   const mergeExtension = (against: string | undefined): Extension => against === undefined ? [] : unifiedMergeView({
     original: against, gutter: true, highlightChanges: false, syntaxHighlightDeletions: false,
     mergeControls: (type, action) => {
@@ -353,12 +428,31 @@ export function CodeView({
 
   useEffect(() => {
     if (!host.current) return;
+    setInlineDiff(null);
+    setTopLineState(1);
     const clearLink = (view: EditorView) => { if (view.state.field(link).size) view.dispatch({ effects: setLink.of(null) }); };
     let active = true;
     let fontLayoutPending = false;
     let fontLayoutFrame = 0;
     let tokenTimer = 0;
     let tokenRun = 0;
+    let hoverTimer = 0;
+    let hoverKey = '';
+    let hoverActive = false;
+    let lastHoverPoint = { x: 0, y: 0 };
+
+    const clearSymbolHover = (point?: { x: number; y: number }) => {
+      if (hoverTimer) {
+        window.clearTimeout(hoverTimer);
+        hoverTimer = 0;
+      }
+      hoverKey = '';
+      if (hoverActive) {
+        hoverActive = false;
+        symbolHover.current?.(null, point ?? lastHoverPoint);
+      }
+    };
+
     const refreshFontLayout = (view: EditorView) => {
       if (!fontLayoutPending || fontLayoutFrame || view.compositionStarted) return;
       fontLayoutFrame = requestAnimationFrame(() => {
@@ -420,20 +514,57 @@ export function CodeView({
       } }),
       EditorView.domEventHandlers({
         mousemove(event, view) {
-          const at = symbol.current && modifier(event) ? symbolAt(view, event.clientX, event.clientY) : undefined;
+          const at = (symbol.current || symbolHover.current) && modifier(event) ? symbolAt(view, event.clientX, event.clientY) : undefined;
+          const linkAt = symbol.current ? at : undefined;
           const current = view.state.field(link).iter();
-          if (at ? current.value && current.from === at.from && current.to === at.to : !current.value) return false;
-          view.dispatch({ effects: setLink.of(at ? { from: at.from, to: at.to } : null) });
+          if (!(linkAt ? current.value && current.from === linkAt.from && current.to === linkAt.to : !current.value)) {
+            view.dispatch({ effects: setLink.of(linkAt ? { from: linkAt.from, to: linkAt.to } : null) });
+          }
+          if (symbolHover.current) {
+            if (!at) {
+              clearSymbolHover({ x: event.clientX, y: event.clientY });
+            } else {
+              const nextKey = `${at.line}:${at.column}:${at.word}`;
+              if (nextKey !== hoverKey) {
+                clearSymbolHover({ x: event.clientX, y: event.clientY });
+                hoverKey = nextKey;
+                const point = { x: event.clientX, y: event.clientY };
+                lastHoverPoint = point;
+                const payload: SymbolAt = { word: at.word, line: at.line, column: at.column };
+                hoverTimer = window.setTimeout(() => {
+                  hoverTimer = 0;
+                  if (!active || hoverKey !== nextKey) return;
+                  hoverActive = true;
+                  symbolHover.current?.(payload, point);
+                }, HOVER_DELAY_MS);
+              }
+            }
+          }
           return false;
         },
-        mouseleave(_event, view) { clearLink(view); return false; },
-        keyup(event, view) { if (!modifier(event)) clearLink(view); return false; },
+        mouseleave(event, view) {
+          clearLink(view);
+          clearSymbolHover({ x: event.clientX, y: event.clientY });
+          return false;
+        },
+        keyup(event, view) {
+          if (!modifier(event)) {
+            clearLink(view);
+            clearSymbolHover();
+          }
+          return false;
+        },
         mousedown(event, view) {
           if (event.button !== 0 || !modifier(event) || !symbol.current) return false;
           const at = symbolAt(view, event.clientX, event.clientY);
           if (!at) return false;
           event.preventDefault();
           clearLink(view);
+          clearSymbolHover({ x: event.clientX, y: event.clientY });
+          // Move the primary selection to the clicked identifier before navigating so history records
+          // this location even if the reader scrolled here without clicking the document first.
+          view.dispatch({ selection: EditorSelection.cursor(at.from) });
+          caretMoved.current?.(at.line, at.column);
           symbol.current({ word: at.word, line: at.line, column: at.column }, 'definition', { x: event.clientX, y: event.clientY });
           return true;
         },
@@ -466,7 +597,15 @@ export function CodeView({
         },
       }),
       EditorView.updateListener.of((update) => {
-        if (update.docChanged) scheduleTokens(update.view);
+        if (update.docChanged) {
+          scheduleTokens(update.view);
+          setDocLineCount(update.state.doc.lines);
+          setDocTick((value) => value + 1);
+        }
+        if (update.selectionSet || update.docChanged) {
+          const lineNo = update.state.doc.lineAt(update.state.selection.main.head).number;
+          setCursorLine((previous) => (previous === lineNo ? previous : lineNo));
+        }
         if (fontLayoutPending) refreshFontLayout(update.view);
         const wasSearchOpen = searchPanelOpen(update.startState);
         const isSearchOpen = searchPanelOpen(update.state);
@@ -499,6 +638,7 @@ export function CodeView({
       EditorView.contentAttributes.of({ tabindex: '0', 'aria-label': preview.path }),
       highlightActiveLine(),
       readingCompartment.of(readingExtension()),
+      decorationsCompartment.of(decorationsExtension()),
       search({
         top: true,
         literal: true,
@@ -522,7 +662,7 @@ export function CodeView({
       syntax, link, flash,
       blameCompartment.of(blameExtension(blameRef.current)),
       handlersExtension(),
-      changesCompartment.of(changeGutter(baselineRef.current)),
+      changesCompartment.of(changeGutterExtension(baselineRef.current)),
       foldingCompartment.of(foldingExtension()),
       codeSearchTheme,
       EditorView.theme({
@@ -532,6 +672,8 @@ export function CodeView({
         '.cm-gutters': { backgroundColor: 'var(--bg-card)', backdropFilter: 'blur(8px)', color: 'var(--fg-4)', border: 'none', cursor: 'pointer' },
         '.cm-lineNumbers .cm-gutterElement': { paddingLeft: '12px', paddingRight: '12px' },
         '.cm-lineNumbers .cm-gutterElement:hover': { color: 'var(--accent)' },
+        '.cm-change-gutter .cm-change-interactive': { cursor: 'pointer' },
+        '.cm-change-gutter .cm-change-interactive:hover': { filter: 'brightness(1.15)' },
         '.cm-activeLine': { backgroundColor: 'var(--bg-hover)' },
         '.cm-activeLineGutter': { backgroundColor: 'var(--bg-hover)', color: 'var(--fg-2)' },
         '.cm-flash-line': { backgroundColor: 'var(--accent-soft)' },
@@ -558,7 +700,14 @@ export function CodeView({
     if (stateKey?.startsWith('workspace:') && stores) editorSessions.watchWorkspace(stores);
     const sessionHandle = stateKey ? editorSessions.attach(stateKey) : undefined;
     const restored = stateKey ? editorSessions.take(stateKey, normalizeLines(text)) : undefined;
-    restoredScroll.current = Boolean(restored);
+    const initialTarget = initialTargetRef.current;
+    const hasInitialTarget = Boolean(initialTarget?.line);
+    const hasRestoredScroll = Boolean(
+      restored && (restored.scrollTop > 0 || restored.scrollLeft > 0 || !initialTarget?.restore || (initialTarget.line ?? 1) <= 1),
+    );
+    restoredScroll.current = hasRestoredScroll;
+    pendingScrollRestore.current = Boolean(hasRestoredScroll || hasInitialTarget);
+    lastScrollRef.current = { top: restored?.scrollTop ?? 0, left: restored?.scrollLeft ?? 0 };
     const initialState = restored
       ? EditorState.fromJSON(restored.state, { extensions: config }, reading.current.folding ? sessionFields : { history: historyField })
       : EditorState.create({ doc: text, extensions: config });
@@ -584,16 +733,97 @@ export function CodeView({
       },
     });
     editor.current = view;
+    editorPath.current = preview.path;
+    appliedBaseline.current = baselineRef.current;
     rebuild.current = (next) => {
       view.setState(EditorState.create({ doc: next, extensions: extensions() }));
+      appliedBaseline.current = baselineRef.current;
       setSearchUi(null);
+      setDocLineCount(view.state.doc.lines);
+      setDocTick((value) => value + 1);
       tokenize(view);
     };
     appliedDark.current = darkRef.current;
-    if (restored) {
-      view.scrollDOM.scrollTop = restored.scrollTop;
-      view.scrollDOM.scrollLeft = restored.scrollLeft;
+
+    let frame = 0;
+    const reportView = () => {
+      if (!active) return;
+      const { doc } = view.state;
+      const top = view.scrollDOM.scrollTop;
+      const left = view.scrollDOM.scrollLeft;
+      if (view.scrollDOM.isConnected) lastScrollRef.current = { top, left };
+      const first = doc.lineAt(view.lineBlockAtHeight(top).from).number;
+      setTopLineState((previous) => (previous === first ? previous : first));
+      topLine.current?.(first);
+      viewport.current?.(first, doc.lineAt(view.lineBlockAtHeight(top + view.scrollDOM.clientHeight).from).number);
+    };
+    reportViewRef.current = reportView;
+
+    const scrolled = () => {
+      if (pendingScrollRestore.current) return;
+      if (view.scrollDOM.isConnected) {
+        lastScrollRef.current = { top: view.scrollDOM.scrollTop, left: view.scrollDOM.scrollLeft };
+      }
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (!active || pendingScrollRestore.current) return;
+        reportView();
+      });
+    };
+
+    let restoreFrame = 0;
+    let restoreCancelled = false;
+    cancelScrollRestore.current = () => {
+      restoreCancelled = true;
+      if (restoreFrame) {
+        cancelAnimationFrame(restoreFrame);
+        restoreFrame = 0;
+      }
+    };
+
+    if (restored && hasRestoredScroll) {
+      const applyRestoredScroll = () => {
+        if (!active || restoreCancelled) return;
+        view.scrollDOM.scrollTop = restored.scrollTop;
+        view.scrollDOM.scrollLeft = restored.scrollLeft;
+        lastScrollRef.current = { top: view.scrollDOM.scrollTop || restored.scrollTop, left: view.scrollDOM.scrollLeft || restored.scrollLeft };
+      };
+      applyRestoredScroll();
+      view.requestMeasure({
+        read: () => undefined,
+        write: () => {
+          if (!active || restoreCancelled) return;
+          applyRestoredScroll();
+          restoreFrame = requestAnimationFrame(() => {
+            restoreFrame = 0;
+            if (!active || restoreCancelled) return;
+            applyRestoredScroll();
+            view.requestMeasure({
+              read: () => undefined,
+              write: () => {
+                if (!active || restoreCancelled) return;
+                applyRestoredScroll();
+                // If scrollTop was still clamped near 0 despite a non-zero saved offset, scroll the
+                // saved caret or target line into view so the reader never lands back at line 1.
+                if (restored.scrollTop > 2 && view.scrollDOM.scrollTop < 2) {
+                  const fallbackPos = initialTargetRef.current?.line
+                    ? view.state.doc.line(Math.max(1, Math.min(view.state.doc.lines, initialTargetRef.current.line))).from
+                    : view.state.selection.main.head;
+                  if (fallbackPos > 0) {
+                    view.dispatch({ effects: EditorView.scrollIntoView(fallbackPos, { y: 'start' }) });
+                  }
+                }
+                pendingScrollRestore.current = false;
+                restoredScroll.current = false;
+                reportView();
+              },
+            });
+          });
+        },
+      });
     }
+
     // Measure outside the scroller so long lines and scrolling do not resize the sample.
     const fontSample = document.createElement('span');
     fontSample.className = 'cm-font-metrics';
@@ -613,31 +843,43 @@ export function CodeView({
     fontObserver.observe(fontSample);
     const finishComposition = () => refreshFontLayout(view);
     view.contentDOM.addEventListener('compositionend', finishComposition);
-    const stats = selectionStatsOf(view.state);
-    caretMoved.current?.(stats.line, stats.column);
-    selectionStats.current?.(stats);
+    const onWindowKeyUp = (event: KeyboardEvent) => {
+      if (!modifier(event)) {
+        clearLink(view);
+        clearSymbolHover();
+      }
+    };
+    const onWindowBlur = () => {
+      clearLink(view);
+      clearSymbolHover();
+    };
+    window.addEventListener('keyup', onWindowKeyUp);
+    window.addEventListener('blur', onWindowBlur);
 
-    let frame = 0;
-    const scrolled = () => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        reportView();
-      });
-    };
-    const reportView = () => {
-      const { doc } = view.state;
-      const top = view.scrollDOM.scrollTop;
-      const first = doc.lineAt(view.lineBlockAtHeight(top).from).number;
-      topLine.current?.(first);
-      viewport.current?.(first, doc.lineAt(view.lineBlockAtHeight(top + view.scrollDOM.clientHeight).from).number);
-    };
+    const stats = selectionStatsOf(view.state);
+    setCursorLine(stats.line);
+    setDocLineCount(view.state.doc.lines);
+    setDocTick((value) => value + 1);
+    if (restored || !hasInitialTarget || initialTargetRef.current?.restore) {
+      caretMoved.current?.(stats.line, stats.column);
+      selectionStats.current?.(stats);
+    }
+
     scrolled();
     view.scrollDOM.addEventListener('scroll', scrolled, { passive: true });
     if (!editingRef.current) view.dom.querySelector('.cm-lineNumbers')?.setAttribute('title', t`引用这一行`);
     tokenize(view);
     return () => {
       active = false;
+      const wasPendingRestore = pendingScrollRestore.current;
+      cancelScrollRestore.current?.();
+      cancelScrollRestore.current = undefined;
+      reportViewRef.current = undefined;
+      pendingScrollRestore.current = false;
+      restoredScroll.current = false;
+      clearSymbolHover();
+      window.removeEventListener('keyup', onWindowKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
       fontObserver.disconnect();
       view.contentDOM.removeEventListener('compositionend', finishComposition);
       cancelAnimationFrame(fontLayoutFrame);
@@ -647,18 +889,22 @@ export function CodeView({
       if (sessionHandle) {
         sessionHandle.release();
         const selection = view.state.selection;
+        const scrollTop = !wasPendingRestore && view.scrollDOM.isConnected ? view.scrollDOM.scrollTop : lastScrollRef.current.top;
+        const scrollLeft = !wasPendingRestore && view.scrollDOM.isConnected ? view.scrollDOM.scrollLeft : lastScrollRef.current.left;
         const hasInteractiveState = foldedRanges(view.state).size > 0 || selection.ranges.length > 1
           || selection.main.from !== 0 || selection.main.to !== 0
-          || view.scrollDOM.scrollTop > 0 || view.scrollDOM.scrollLeft > 0
+          || scrollTop > 0 || scrollLeft > 0
           || undoDepth(view.state) > 0 || redoDepth(view.state) > 0;
         if (!sessionHandle.dropped && hasInteractiveState) {
-          editorSessions.save(sessionHandle.key, view, sessionFields);
+          editorSessions.save(sessionHandle.key, view, sessionFields, { scrollTop, scrollLeft });
         }
       }
       editor.current = undefined;
+      editorPath.current = undefined;
       rebuild.current = undefined;
       setSearchUi(null);
       setReplaceOpen(false);
+      setInlineDiff(null);
       view.destroy();
     };
   }, [preview.path, stateKey, stores]);
@@ -669,10 +915,11 @@ export function CodeView({
     // Text from outside (the file read again, a draft dropped, or edited in another split): keep viewport & approximate caret.
     const top = view.scrollDOM.scrollTop;
     const left = view.scrollDOM.scrollLeft;
-    const head = Math.min(view.state.selection.main.head, text.length);
+    const prevHead = view.state.selection.main.head;
     rebuild.current?.(text);
     const updated = editor.current;
     if (updated) {
+      const head = Math.min(prevHead, updated.state.doc.length);
       updated.dispatch({ selection: { anchor: head } });
       updated.scrollDOM.scrollTop = top;
       updated.scrollDOM.scrollLeft = left;
@@ -710,24 +957,88 @@ export function CodeView({
     readingSet.current = { caret, folding };
     view.dispatch({ effects: [readingCompartment.reconfigure(readingExtension()), foldingCompartment.reconfigure(foldingExtension()), editCompartment.reconfigure(editExtension(editing))] });
   }, [caret, folding]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { editor.current?.dispatch({ effects: changesCompartment.reconfigure(changeGutter(baseline)) }); }, [baseline]);
+
+  useEffect(() => {
+    editor.current?.dispatch({ effects: decorationsCompartment.reconfigure(colorHints ? codeDecorationsExtension({ path: preview.path }) : []) });
+  }, [colorHints, preview.path]);
+
+  useEffect(() => {
+    const view = editor.current;
+    if (!view || appliedBaseline.current === baseline) return;
+    appliedBaseline.current = baseline;
+    setInlineDiff(null);
+    view.dispatch({ effects: changesCompartment.reconfigure(changeGutterExtension(baseline)) });
+    setDocTick((value) => value + 1);
+  }, [baseline]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => { editor.current?.dispatch({ effects: blameCompartment.reconfigure(blameExtension(blame)) }); }, [blame]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const view = editor.current;
-    if (!view || !target?.line) return;
-    const line = view.state.doc.line(Math.max(1, Math.min(view.state.doc.lines, target.line)));
-    if (target.restore) {
-      if (restoredScroll.current) { restoredScroll.current = false; return; }
-      view.dispatch({ effects: EditorView.scrollIntoView(line.from, { y: 'start' }) });
+    if (!view || !target?.line) {
+      if (pendingScrollRestore.current && !restoredScroll.current) {
+        pendingScrollRestore.current = false;
+        reportViewRef.current?.();
+      }
       return;
     }
+    let alive = true;
+    let settleFrame = 0;
+    const line = view.state.doc.line(Math.max(1, Math.min(view.state.doc.lines, target.line)));
+    if (target.restore) {
+      if (restoredScroll.current) {
+        restoredScroll.current = false;
+        return;
+      }
+      pendingScrollRestore.current = true;
+      view.dispatch({ effects: EditorView.scrollIntoView(line.from, { y: 'start' }) });
+      view.requestMeasure({
+        read: () => undefined,
+        write: () => {
+          if (!alive || editor.current !== view) return;
+          view.dispatch({ effects: EditorView.scrollIntoView(line.from, { y: 'start' }) });
+          settleFrame = requestAnimationFrame(() => {
+            settleFrame = 0;
+            if (!alive || editor.current !== view) return;
+            pendingScrollRestore.current = false;
+            reportViewRef.current?.();
+          });
+        },
+      });
+      return () => {
+        alive = false;
+        cancelAnimationFrame(settleFrame);
+      };
+    }
+    cancelScrollRestore.current?.();
     restoredScroll.current = false;
+    pendingScrollRestore.current = true;
     const anchor = Math.min(line.to, line.from + Math.max(0, (target.column ?? 1) - 1));
     view.dispatch({ selection: { anchor }, effects: [EditorView.scrollIntoView(anchor, { y: 'center' }), setFlash.of(line.from)] });
+    const stats = selectionStatsOf(view.state);
+    setCursorLine((previous) => (previous === stats.line ? previous : stats.line));
+    if (!reading.current.caret && !editingRef.current) {
+      caretMoved.current?.(stats.line, stats.column);
+      selectionStats.current?.(stats);
+    }
+    view.requestMeasure({
+      read: () => undefined,
+      write: () => {
+        if (!alive || editor.current !== view) return;
+        view.dispatch({ effects: EditorView.scrollIntoView(anchor, { y: 'center' }) });
+        settleFrame = requestAnimationFrame(() => {
+          settleFrame = 0;
+          if (!alive || editor.current !== view) return;
+          pendingScrollRestore.current = false;
+          reportViewRef.current?.();
+        });
+      },
+    });
     const clearFlash = () => { if (editor.current === view) view.dispatch({ effects: setFlash.of(null) }); };
     const timer = window.setTimeout(clearFlash, FLASH_MS);
     return () => {
+      alive = false;
+      cancelAnimationFrame(settleFrame);
       window.clearTimeout(timer);
       clearFlash();
     };
@@ -763,9 +1074,124 @@ export function CodeView({
     appliedDark.current = dark;
   }, [dark]);
 
+  const stickyItems = useMemo(() => {
+    if (!stickyScroll || !outline?.length) return [];
+    const chain = stickyScopesAt(outline, topLineState);
+    if (!chain.length) return [];
+    const activeView = editorPath.current === preview.path ? editor.current : undefined;
+    const doc = activeView?.state.doc;
+    const fallbackLines = doc ? undefined : normalizeLines(text).split('\n');
+    return chain.map((item) => {
+      const sourceText = doc && item.line >= 1 && item.line <= doc.lines
+        ? doc.line(item.line).text
+        : (fallbackLines?.[item.line - 1] ?? item.name);
+      return { item, sourceText };
+    });
+  }, [stickyScroll, outline, topLineState, preview.path, text, docTick]);
+
+  const changeHunks = useMemo<readonly ChangeHunk[]>(() => {
+    if (baseline === undefined) return [];
+    const activeView = editorPath.current === preview.path ? editor.current : undefined;
+    return activeView ? readChangeHunks(activeView.state) : [];
+  }, [baseline, preview.path, docTick]);
+
+  const searchMatchLines = useMemo(() => {
+    if (!searchUi) return [];
+    const { view, snapshot } = searchUi;
+    if (!snapshot.query.search || !snapshot.query.valid) return [];
+    const lines: number[] = [];
+    const seen = new Set<number>();
+    const cursor = snapshot.query.getCursor(view.state);
+    let prevFrom = -1;
+    let prevTo = -1;
+    for (let step = cursor.next(); !step.done; step = cursor.next()) {
+      const { from, to } = step.value;
+      if (from === prevFrom && to === prevTo) break;
+      prevFrom = from;
+      prevTo = to;
+      const lineNo = view.state.doc.lineAt(from).number;
+      if (!seen.has(lineNo)) {
+        seen.add(lineNo);
+        lines.push(lineNo);
+        if (lines.length >= MAX_RULER_MATCHES) break;
+      }
+    }
+    return lines;
+  }, [searchUi]);
+
+  const scrollToDeclaration = (lineNumber: number) => {
+    const view = editor.current;
+    if (!view) return;
+    const clamped = Math.max(1, Math.min(view.state.doc.lines, lineNumber));
+    const line = view.state.doc.line(clamped);
+    const block = view.lineBlockAt(line.from);
+    view.scrollDOM.scrollTo({ top: Math.max(0, block.top - 4), behavior: 'smooth' });
+    view.dispatch({ selection: { anchor: line.from } });
+  };
+
+  const totalLines = Math.max(1, docLineCount);
+  const showRuler = changeHunks.length > 0 || searchMatchLines.length > 0 || cursorLine > 0;
+
   return <div className="relative flex min-h-0 flex-1 flex-col">
     {/* The diff palette of `MergeDiff`, while the document is shown against another. */}
     <div ref={host} className={cn('min-h-0 flex-1 overflow-hidden', original !== undefined && 'cm-host')} />
+    {stickyItems.length > 0 && (
+      <div
+        role="navigation"
+        aria-label={t`当前作用域`}
+        className="absolute inset-x-0 top-0 z-10 flex flex-col bg-card/95 backdrop-blur-sm edge-b"
+      >
+        {stickyItems.map(({ item, sourceText }) => (
+          <button
+            key={`${item.line}:${item.column}:${item.name}`}
+            type="button"
+            onClick={() => scrollToDeclaration(item.line)}
+            className="group flex h-5 w-full items-center gap-0 pr-4 text-left font-mono text-xs leading-5 text-fg-2 transition-colors hover:bg-hover hover:text-fg focus-visible:bg-hover focus-visible:outline-none"
+          >
+            <span className="w-11 shrink-0 select-none pr-3 text-right tabular-nums text-fg-4 group-hover:text-accent">
+              {item.line}
+            </span>
+            <span className="min-w-0 flex-1 truncate whitespace-pre">
+              {sourceText}
+            </span>
+          </button>
+        ))}
+      </div>
+    )}
+    {showRuler && (
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-0 right-0 z-10 w-1.5"
+      >
+        {changeHunks.map((hunk, index) => {
+          const topPct = ((hunk.startLine - 1) / totalLines) * 100;
+          const heightPct = Math.max(0.4, ((hunk.endLine - hunk.startLine + 1) / totalLines) * 100);
+          const color = hunk.kind === 'added'
+            ? 'var(--diff-add-marker)'
+            : hunk.kind === 'deleted'
+              ? 'var(--diff-del-marker)'
+              : 'var(--accent)';
+          return (
+            <span
+              key={`hunk-${index}-${hunk.startLine}`}
+              className="absolute inset-x-0 rounded-small opacity-85"
+              style={{ top: `${topPct}%`, height: `${heightPct}%`, minHeight: '2px', backgroundColor: color }}
+            />
+          );
+        })}
+        {searchMatchLines.map((lineNo) => (
+          <span
+            key={`match-${lineNo}`}
+            className="absolute inset-x-0 h-0.5 rounded-small bg-warning/85"
+            style={{ top: `${((lineNo - 1) / totalLines) * 100}%` }}
+          />
+        ))}
+        <span
+          className="absolute inset-x-0 h-0.5 bg-accent/45"
+          style={{ top: `${((Math.min(cursorLine, totalLines) - 1) / totalLines) * 100}%` }}
+        />
+      </div>
+    )}
     {searchUi && (
       <CodeSearchBar
         view={searchUi.view}
@@ -774,6 +1200,15 @@ export function CodeView({
         replaceOpen={replaceOpen}
         onReplaceOpenChange={setReplaceOpen}
         focusRequest={searchFocus}
+      />
+    )}
+    {inlineDiff && (
+      <CodeInlineDiffPopover
+        hunk={inlineDiff.hunk}
+        point={inlineDiff.point}
+        canRevert={Boolean(onRevertChange && original === undefined)}
+        {...(onRevertChange ? { onRevert: onRevertChange } : {})}
+        onClose={() => setInlineDiff(null)}
       />
     )}
   </div>;

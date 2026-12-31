@@ -458,6 +458,10 @@ msgstr ""
 msgid "Has comments"
 msgstr ""
 
+#: src/app/panels/CodeInlineDiffPopover.tsx
+msgid "HEAD 中无对应行"
+msgstr ""
+
 #: src/app/panels/GitPanel.tsx
 msgid "History"
 msgstr ""
@@ -1020,6 +1024,11 @@ msgstr ""
 msgid "保留这处修改"
 msgstr ""
 
+#: src/app/panels/CodeInlineDiffPopover.tsx
+msgctxt "git-hunk-kind"
+msgid "修改"
+msgstr ""
+
 #: src/app/panels/PanelChrome.tsx
 msgid "停靠在下方"
 msgstr ""
@@ -1040,6 +1049,7 @@ msgstr ""
 msgid "全部"
 msgstr ""
 
+#: src/app/panels/CodeInlineDiffPopover.tsx
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabs.tsx
 #: src/app/panels/PanelChrome.tsx
@@ -1082,6 +1092,7 @@ msgstr ""
 msgid "最近查看"
 msgstr ""
 
+#: src/app/panels/CodeInlineDiffPopover.tsx
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/useFileOperations.ts
 msgid "删除"
@@ -1151,6 +1162,10 @@ msgstr ""
 msgid "同一文件按连续段快照拆分归属"
 msgstr ""
 
+#: src/app/panels/CodeInlineDiffPopover.tsx
+msgid "回滚此块"
+msgstr ""
+
 #. placeholder {0}: terminal.cgroupOomKills
 #: src/app/panels/ContextPanel.tsx
 msgid "因内存不足终止进程 {0} 次"
@@ -1194,6 +1209,10 @@ msgstr ""
 msgid "复制文件内容"
 msgstr ""
 
+#: src/app/panels/CodeInlineDiffPopover.tsx
+msgid "复制旧代码"
+msgstr ""
+
 #: src/app/panels/FilesPanel.tsx
 msgid "复制相对路径"
 msgstr ""
@@ -1204,6 +1223,10 @@ msgstr ""
 
 #: src/app/panels/FilesPanel.tsx
 msgid "复制路径"
+msgstr ""
+
+#: src/app/panels/DrawablePreview.tsx
+msgid "外部资源无法本地解析："
 msgstr ""
 
 #: src/app/panels/useFileOperations.ts
@@ -1298,6 +1321,10 @@ msgstr ""
 
 #: src/app/panels/QuickOpen.tsx
 msgid "当前"
+msgstr ""
+
+#: src/app/panels/CodeView.tsx
+msgid "当前作用域"
 msgstr ""
 
 #: src/app/panels/ContextPanel.tsx
@@ -1446,6 +1473,10 @@ msgstr ""
 msgid "收起比较"
 msgstr ""
 
+#: src/app/panels/DrawablePreview.tsx
+msgid "放大"
+msgstr ""
+
 #: src/app/panels/useFileEditing.ts
 msgid "放弃修改"
 msgstr ""
@@ -1503,6 +1534,7 @@ msgstr ""
 msgid "文件预览"
 msgstr ""
 
+#: src/app/panels/CodeInlineDiffPopover.tsx
 #: src/app/panels/RevisionFile.tsx
 msgid "新增"
 msgstr ""
@@ -1602,6 +1634,10 @@ msgstr ""
 msgid "无法重命名"
 msgstr ""
 
+#: src/app/panels/DrawablePreview.tsx
+msgid "无法预览该 Drawable"
+msgstr ""
+
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
 msgid "显示源码"
@@ -1655,6 +1691,10 @@ msgstr ""
 msgid "未提交"
 msgstr ""
 
+#: src/app/panels/DrawablePreview.tsx
+msgid "未支持"
+msgstr ""
+
 #. placeholder {0}: formatBytes(Math.min(size, FILE_BUDGET.tailBytes))
 #. placeholder {1}: formatBytes(size)
 #: src/app/panels/ByteViews.tsx
@@ -1684,6 +1724,10 @@ msgstr ""
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
 msgid "查看末尾"
+msgstr ""
+
+#: src/app/panels/DrawablePreview.tsx
+msgid "棋盘格"
 msgstr ""
 
 #: src/app/panels/CodeSearchBar.tsx
@@ -1741,6 +1785,14 @@ msgstr ""
 msgid "没有这个文件的历史记录"
 msgstr ""
 
+#: src/app/panels/DrawablePreview.tsx
+msgid "浅色"
+msgstr ""
+
+#: src/app/panels/DrawablePreview.tsx
+msgid "深色"
+msgstr ""
+
 #: src/app/panels/FileHistoryDialog.tsx
 msgid "清空选择"
 msgstr ""
@@ -1759,6 +1811,11 @@ msgstr ""
 msgid "版本"
 msgstr ""
 
+#: src/app/panels/DrawablePreview.tsx
+msgctxt "drawable-selector-states"
+msgid "状态"
+msgstr ""
+
 #: src/app/panels/CodeView.tsx
 msgid "用磁盘上的"
 msgstr ""
@@ -1766,6 +1823,10 @@ msgstr ""
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
 msgid "用磁盘上的版本"
+msgstr ""
+
+#: src/app/panels/DrawablePreview.tsx
+msgid "视口 {vp}"
 msgstr ""
 
 #: src/app/panels/PanelStart.tsx
@@ -1795,12 +1856,28 @@ msgstr ""
 msgid "编辑"
 msgstr ""
 
+#: src/app/panels/DrawablePreview.tsx
+msgid "缩小"
+msgstr ""
+
+#: src/app/panels/DrawablePreview.tsx
+msgid "缩放比例"
+msgstr ""
+
 #: src/app/panels/RevisionFile.tsx
 msgid "缺少快照"
 msgstr ""
 
 #: src/app/panels/FileHistoryDialog.tsx
 msgid "自动记录可能不完整，可手动保存版本。"
+msgstr ""
+
+#: src/app/panels/DrawablePreview.tsx
+msgid "自适应"
+msgstr ""
+
+#: src/app/panels/CodeInlineDiffPopover.tsx
+msgid "行内变更对比"
 msgstr ""
 
 #: src/app/panels/FilesPanel.tsx
@@ -1916,4 +1993,8 @@ msgstr ""
 
 #: src/app/panels/FileHistoryDialog.tsx
 msgid "预览撤销"
+msgstr ""
+
+#: src/app/panels/DrawablePreview.tsx
+msgid "预览背景"
 msgstr ""

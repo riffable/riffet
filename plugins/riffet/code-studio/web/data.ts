@@ -88,9 +88,19 @@ const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
  * in Kotlin and Java first, which the index narrows to the files holding the word (well under a second on
  * a large repository), and in every other file after, which is a full scan. `onPart` gets the first pass,
  * so its hits show while the scan runs; the answer is both, with the scan's limits.
+ * When `singlePass` is true (e.g., native all-language index ready), run a single `api.find` request directly.
  */
-export async function findInFiles(api: CodeApi, q: string, options: TextOptions, within: string | undefined, limit: number, signal?: AbortSignal, onPart?: (part: SearchResults) => void): Promise<SearchResults> {
-  if (!options.word || options.regex || options.mask.trim() || !IDENTIFIER.test(q.trim())) return api.find(q, options, within, limit, signal);
+export async function findInFiles(
+  api: CodeApi,
+  q: string,
+  options: TextOptions,
+  within: string | undefined,
+  limit: number,
+  signal?: AbortSignal,
+  onPart?: (part: SearchResults) => void,
+  singlePass = false,
+): Promise<SearchResults> {
+  if (singlePass || !options.word || options.regex || options.mask.trim() || !IDENTIFIER.test(q.trim())) return api.find(q, options, within, limit, signal);
   const rest = api.find(q, options, within, limit, signal, JVM_MASK);
   rest.catch(() => undefined); // Awaited below; this only keeps a failure that lands first from reading as unhandled.
   const first = await api.find(q, { ...options, mask: JVM_MASK }, within, limit, signal);
@@ -127,9 +137,23 @@ export const TEXT_OPTIONS: TextOptions = { matchCase: false, word: false, regex:
  * the right pane shows: `structure`, or another plugin's view of the project (a build, Logcat) by its id.
  * `split` is the optional secondary editor file shown beside the active tab.
  */
-export interface Saved { tabs: string[]; active?: string; preview?: string; split?: string; mode?: 'modules' | 'project'; outline?: boolean; recent?: string[]; find?: TextOptions; side?: string;
+export interface Saved {
+  tabs: string[];
+  active?: string;
+  preview?: string;
+  split?: string;
+  pinned?: string[];
+  /** Last known top line per open tab so returning to a tab survives reloads too. */
+  positions?: Record<string, number>;
+  autoLocate?: boolean;
+  mode?: 'modules' | 'project';
+  outline?: boolean;
+  recent?: string[];
+  find?: TextOptions;
+  side?: string;
   /** The conversation the Agent window shows (absent: a new one). */
-  agent?: string }
+  agent?: string;
+}
 /** Files the search lists as recently opened. */
 export const MAX_RECENT = 30;
 const KEY = 'riffet.code-studio.v1';
@@ -191,12 +215,21 @@ export type Area = 'left' | 'right' | 'bottom';
  * windows moved out of their default area. `treeHidden` and `left` are read once from a layout saved before the
  * windows (2026-12) and not written again.
  */
+export const SPLIT_RATIO = { min: 0.2, max: 0.8, default: 0.5 } as const;
+
+export function clampSplitRatio(ratio: number | undefined): number {
+  if (ratio === undefined || !Number.isFinite(ratio)) return SPLIT_RATIO.default;
+  return Math.min(SPLIT_RATIO.max, Math.max(SPLIT_RATIO.min, ratio));
+}
+
 export interface Layout {
   tree: number; outline: number; results: number; wordWrap?: boolean; diff?: 'split' | 'unified';
+  /** Main vs. split editor width ratio (0.2–0.8, default 0.5). */
+  splitRatio?: number;
   open?: Partial<Record<Area, string | null>>; placement?: Record<string, Area>;
   treeHidden?: boolean; left?: 'project' | 'commit';
 }
-export const LAYOUT: Layout = { tree: 300, outline: 260, results: 260 };
+export const LAYOUT: Layout = { tree: 300, outline: 260, results: 260, splitRatio: SPLIT_RATIO.default };
 
 export function loadLayout(): Layout {
   try {

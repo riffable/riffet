@@ -1,19 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { CODE_INDEX_BUDGET, type CodeIndexStatus, type CodeModule, type CodeOutline, type SearchResults } from '@contracts';
+import { CODE_INDEX_BUDGET, type CodeIndexStatus, type CodeModule, type CodeOutline, type GitLineChange } from '@contracts';
 import {
   EmptyState, useCanWrite, useDirtyPaths, useMessages, usePluginHost, useProjects, useProjectViews, useServers,
   type CodeFileEditState, type CodeFileTarget, type CodeIndent, type CodeMenuAt, type CodeSymbolAt, type MenuEntry, type ViewProps,
 } from '@riffet/plugin-web';
 import { AgentWindow } from './AgentWindow';
 import { BranchWidget } from './BranchWidget';
+import { BreadcrumbDirMenu } from './BreadcrumbDirMenu';
 import { CommitPane } from './CommitPane';
+import { DefinitionPeek } from './DefinitionPeek';
 import { DiffTabView } from './DiffTab';
 import { type DiffTab, diffKey, isDiffKey, parseDiff } from './diffTabs';
 import { GitLogPanel } from './GitLogPanel';
 import { blameMenu, changeMenu, codeMenu, declarationMenu, type EditorCommand, fileMenu, folderMenu, lineMenu, type MenuActions, tidy } from './menus';
 import { cn } from './cn';
 import {
-  codeApi, type CodeApi, dirName, fileName, findInFiles, LAYOUT, type Layout, loadLayout, loadSaved, MAX_RECENT, projectPath, rememberProject, savedProject, storeLayout, storeSaved,
+  clampSplitRatio, codeApi, type CodeApi, dirName, fileName, LAYOUT, type Layout, loadLayout, loadSaved, MAX_RECENT, projectPath, rememberProject, savedProject, SPLIT_RATIO, storeLayout, storeSaved,
   TEXT_OPTIONS, type Saved, type TextOptions,
 } from './data';
 import { EditorStatus } from './EditorStatus';
@@ -22,12 +24,14 @@ import { useNavHistory, type Spot } from './history';
 import { IndexStatus } from './IndexStatus';
 import { KindMark } from './Kind';
 import { catalogs } from './messages';
-import { Outline, scopeAt } from './Outline';
-import { ResultsPanel, type Results } from './ResultsPanel';
+import { FileStructureDialog, Outline, scopeAt } from './Outline';
+import { ResultsPanel } from './ResultsPanel';
 import { scopeDir, SearchDialog, type Place, type SearchTab, type StudioAction } from './SearchDialog';
+import { clearHoverPreviewCache, SymbolHoverCard } from './SymbolHoverCard';
 import { moduleTree, useTree, type TreeMode, type TreeNode } from './tree';
 import { ToolStripe, type ToolWindow, useMedia, useToolWindows, WindowHeader, windowMenu } from './toolWindows';
 import { ProjectWindow } from './ProjectWindow';
+import { useFindSessions } from './useFindSessions';
 import { useGit } from './useGit';
 import { changePaths, useVcs } from './useVcs';
 
@@ -37,7 +41,7 @@ const ALT = isApple ? '⌥' : 'Alt+';
 const SHIFT = isApple ? '⇧' : 'Shift+';
 const KEYS = {
   everywhere: '⇧⇧', classes: `${MOD}O`, files: `${MOD}${SHIFT}O`, symbols: `${MOD}${ALT}O`, text: `${MOD}${SHIFT}F`, find: `${MOD}F`, recent: `${MOD}E`, line: `${MOD}L`,
-  back: isApple ? '⌘[' : 'Alt+←', forward: isApple ? '⌘]' : 'Alt+→', declaration: 'F12', usages: `${ALT}F7`, foldAll: `${MOD}${SHIFT}-`, unfoldAll: `${MOD}${SHIFT}=`,
+  back: isApple ? '⌘[' : 'Alt+←', forward: isApple ? '⌘]' : 'Alt+→', declaration: 'F12', usages: `${ALT}F7`, structure: `${MOD}F12`, foldAll: `${MOD}${SHIFT}-`, unfoldAll: `${MOD}${SHIFT}=`,
   commitWindow: `${ALT}0`, push: `${MOD}${SHIFT}K`, nextDiff: 'F7', terminal: isApple ? '⌃`' : 'Ctrl+`',
   save: `${MOD}S`, saveAll: `${MOD}${SHIFT}S`, undo: `${MOD}Z`, redo: isApple ? '⇧⌘Z' : 'Ctrl+Y', comment: `${MOD}/`, selectNext: `${MOD}D`, wrap: `${ALT}Z`, split: `${MOD}\\`,
 };
@@ -50,8 +54,6 @@ const INDEX_WATCH_MS = CODE_INDEX_BUDGET.watchMs / 3;
 const INDEX_DETAIL_MS = 1_000;
 /** The longest gap between the two presses of a double Shift. */
 const DOUBLE_SHIFT_MS = 350;
-/** Matches the find window lists: the server's largest page of a search (`pageSize`). */
-const FIND_LIMIT = 200;
 /** Closed tabs Reopen Closed Tab can bring back. */
 const CLOSED_KEPT = 20;
 const NARROW = '(max-width: 767px)';
@@ -131,8 +133,11 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
 
   const history = useNavHistory();
   const [saved, setSaved] = useState<Saved>(() => loadSaved(scope));
+  const clearFindRef = useRef<() => void>(undefined);
   useEffect(() => {
-    setSaved(loadSaved(scope)); setTarget(undefined); setResults(undefined); setMainEdit(undefined); setSplitEdit(undefined); setFocusedPane('main'); history.clear();
+    const loaded = loadSaved(scope);
+    tops.current = new Map(Object.entries(loaded.positions ?? {}));
+    setSaved(loaded); setTarget(undefined); setSplitTarget(undefined); clearFindRef.current?.(); setIndentByPath({}); setMainEdit(undefined); setSplitEdit(undefined); setFocusedPane('main'); history.clear();
     // What the Git and Changes windows were asked about belongs to the project left.
     setGitLog({}); setGitSelect(undefined); setPushOpen(false); setCommitOnly(undefined);
   }, [scope]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -143,7 +148,9 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
   const activeDiff = parseDiff(activeTab);
   const active = activeDiff ? undefined : activeTab;
   const preview = saved.preview && saved.tabs.includes(saved.preview) ? saved.preview : undefined;
+  const pinnedSet = useMemo(() => new Set((saved.pinned ?? []).filter((tab) => saved.tabs.includes(tab))), [saved.pinned, saved.tabs]);
   const splitFile = saved.split;
+  const autoLocate = Boolean(saved.autoLocate);
 
   // Editing a preview tab promotes it immediately so the next single click in the tree does not replace it.
   useEffect(() => { if (preview && dirtySet.has(preview)) update({ preview: undefined }); }, [preview, dirtySet, update]);
@@ -186,15 +193,23 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
 
   // ── Tabs, the caret and the shown place ───────────────────────────────────
   const [target, setTarget] = useState<CodeFileTarget & { path: string }>();
+  const [splitTarget, setSplitTarget] = useState<CodeFileTarget & { path: string }>();
   const [topLine, setTopLine] = useState(1);
   const [caret, setCaret] = useState<{ path: string; line: number; column: number }>();
+  const [splitCaret, setSplitCaret] = useState<{ path: string; line: number; column: number }>();
   /** Where each open file was left, so its tab comes back to it. */
-  const tops = useRef(new Map<string, number>());
+  const tops = useRef(new Map<string, number>(Object.entries(saved.positions ?? {})));
   /** Tabs closed lately, the last first, for Reopen Closed Tab. */
   const closedTabs = useRef<string[]>([]);
   const token = useRef(0);
   const shownCaret = caret && caret.path === active ? caret : undefined;
-  const here = (): Spot | undefined => (active ? { path: active, line: shownCaret?.line ?? topLine, ...(shownCaret ? { column: shownCaret.column } : {}) } : undefined);
+  const shownSplitCaret = splitCaret && splitCaret.path === splitFile ? splitCaret : undefined;
+  const here = (): Spot | undefined => {
+    if (focusedPane === 'split' && splitFile) {
+      return { path: splitFile, line: shownSplitCaret?.line ?? tops.current.get(splitFile) ?? 1, ...(shownSplitCaret ? { column: shownSplitCaret.column } : {}) };
+    }
+    return active ? { path: active, line: shownCaret?.line ?? topLine, ...(shownCaret ? { column: shownCaret.column } : {}) } : undefined;
+  };
   const hereRef = useRef(here);
   hereRef.current = here;
 
@@ -203,7 +218,7 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
     setSaved((previous) => {
       const at = previous.tabs.indexOf(place.path);
       let { tabs } = previous;
-      let previewTab = previous.preview && tabs.includes(previous.preview) && !dirtySet.has(previous.preview) ? previous.preview : undefined;
+      let previewTab = previous.preview && tabs.includes(previous.preview) && !dirtySet.has(previous.preview) && !(previous.pinned ?? []).includes(previous.preview) ? previous.preview : undefined;
       if (at >= 0) {
         if (how === 'keep' && previewTab === place.path) previewTab = undefined;
       } else if (how === 'preview' && previewTab !== undefined) {
@@ -217,20 +232,75 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
         if (how === 'preview') previewTab = place.path;
       }
       const recent = isDiffKey(place.path) ? previous.recent ?? [] : [place.path, ...(previous.recent ?? []).filter((item) => item !== place.path)].slice(0, MAX_RECENT);
-      const next: Saved = { ...previous, tabs, active: place.path, recent };
+      const positions: Record<string, number> = {};
+      for (const tab of tabs) {
+        const remembered = tops.current.get(tab) ?? previous.positions?.[tab];
+        if (remembered && remembered > 1) positions[tab] = remembered;
+      }
+      if (place.line && place.line > 1) {
+        positions[place.path] = place.line;
+        tops.current.set(place.path, place.line);
+      }
+      const next: Saved = { ...previous, tabs, active: place.path, recent, ...(Object.keys(positions).length ? { positions } : {}) };
+      if (!Object.keys(positions).length) delete next.positions;
       if (previewTab === undefined) delete next.preview; else next.preview = previewTab;
       storeSaved(scope, next);
       return next;
     });
-    const line = place.line ?? (place.path !== hereRef.current()?.path ? tops.current.get(place.path) : undefined);
+    const line = place.line ?? (place.path !== active ? tops.current.get(place.path) : undefined);
     if (line !== undefined) setTarget({ path: place.path, line, ...(place.column !== undefined ? { column: place.column } : {}), ...(place.line === undefined ? { restore: true } : {}), token: ++token.current });
-  }, [scope, dirtySet]);
-  /** A jump: the place left is recorded for Back. */
-  const go = useCallback((place: Place, how: Opening = 'keep') => {
-    history.leave(hereRef.current());
+  }, [scope, dirtySet, active]);
+  const showInSplit = useCallback((place: Place) => {
+    setSaved((previous) => {
+      const tabs = previous.tabs.includes(place.path) ? previous.tabs : [...previous.tabs, place.path];
+      const recent = [place.path, ...(previous.recent ?? []).filter((item) => item !== place.path)].slice(0, MAX_RECENT);
+      const next: Saved = { ...previous, tabs, split: place.path, recent };
+      storeSaved(scope, next);
+      return next;
+    });
+    if (place.line !== undefined) {
+      tops.current.set(place.path, place.line);
+      setSplitTarget({ path: place.path, line: place.line, ...(place.column !== undefined ? { column: place.column } : {}), token: ++token.current });
+    }
+  }, [scope]);
+  const { leave: leaveHistory } = history;
+  /** A jump: the place left (or explicit `from` on ⌘-click) is recorded for Back. */
+  const go = useCallback((place: Place, how: Opening = 'keep', from?: Spot) => {
+    leaveHistory(from ?? hereRef.current());
+    if (focusedPane === 'split' && splitFile && !isDiffKey(place.path) && from?.path === splitFile) {
+      showInSplit(place);
+      return;
+    }
     show(place, how);
-  }, [history, show]);
+  }, [leaveHistory, show, showInSplit, focusedPane, splitFile]);
   const keep = (path: string) => { if (preview === path) update({ preview: undefined }); };
+  const togglePin = useCallback((path: string) => {
+    setSaved((previous) => {
+      const current = new Set((previous.pinned ?? []).filter((tab) => previous.tabs.includes(tab)));
+      if (current.has(path)) current.delete(path);
+      else current.add(path);
+      const pinned = [...current];
+      const next: Saved = { ...previous, ...(pinned.length ? { pinned } : {}) };
+      if (!pinned.length) delete next.pinned;
+      if (current.has(path) && previous.preview === path) delete next.preview;
+      storeSaved(scope, next);
+      return next;
+    });
+  }, [scope]);
+  const reorderTabs = useCallback((from: string, to: string) => {
+    if (from === to) return;
+    setSaved((previous) => {
+      const fromIdx = previous.tabs.indexOf(from);
+      const toIdx = previous.tabs.indexOf(to);
+      if (fromIdx < 0 || toIdx < 0) return previous;
+      const tabs = [...previous.tabs];
+      tabs.splice(fromIdx, 1);
+      tabs.splice(toIdx, 0, from);
+      const next: Saved = { ...previous, tabs };
+      storeSaved(scope, next);
+      return next;
+    });
+  }, [scope]);
   const closeTabs = useCallback(async (closing: readonly string[]) => {
     if (!closing.length) return;
     if (project && host.workspace) {
@@ -240,21 +310,34 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
     const gone = new Set(closing);
     setSaved((previous) => {
       const tabs = previous.tabs.filter((item) => !gone.has(item));
+      const pinned = (previous.pinned ?? []).filter((item) => !gone.has(item));
       const at = previous.active ? previous.tabs.indexOf(previous.active) : -1;
       // The tab to the left of the current one takes over when the current one closes, as in the IDE.
       const nextActive = previous.active && !gone.has(previous.active) ? previous.active : previous.tabs.slice(0, Math.max(0, at)).reverse().find((item) => !gone.has(item)) ?? tabs[0];
-      const next: Saved = { ...previous, tabs, ...(nextActive ? { active: nextActive } : {}) };
+      const next: Saved = { ...previous, tabs, ...(nextActive ? { active: nextActive } : {}), ...(pinned.length ? { pinned } : {}) };
       if (!nextActive) delete next.active;
+      if (!pinned.length) delete next.pinned;
       if (previous.preview && gone.has(previous.preview)) delete next.preview;
       if (previous.split && gone.has(previous.split)) delete next.split;
       storeSaved(scope, next);
       return next;
     });
-    for (const path of closing) tops.current.delete(path);
+    for (const path of closing) {
+      tops.current.delete(path);
+      if (project && !isDiffKey(path)) host.workspace?.dropSession?.(project.id, path);
+    }
     closedTabs.current = [...[...closing].reverse(), ...closedTabs.current.filter((item) => !gone.has(item))].slice(0, CLOSED_KEPT);
   }, [project, host.workspace, scope]);
-  const back = () => { const to = history.goBack(here()); if (to) show(to); };
-  const forward = () => { const to = history.goForward(here()); if (to) show(to); };
+  const navigateTo = (to: Spot) => {
+    if (focusedPane === 'split' && splitFile && !isDiffKey(to.path)) {
+      showInSplit(to);
+      return;
+    }
+    show(to);
+    setFocusedPane('main');
+  };
+  const back = () => { const to = history.goBack(here()); if (to) navigateTo(to); };
+  const forward = () => { const to = history.goForward(here()); if (to) navigateTo(to); };
 
   const openToSide = useCallback((path: string) => {
     setSaved((previous) => {
@@ -295,6 +378,7 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
       const next: Saved = {
         ...previous,
         tabs: dedupe(previous.tabs.map((tab) => renamePath(tab, from, to))),
+        ...(previous.pinned?.length ? { pinned: dedupe(previous.pinned.map((tab) => renamePath(tab, from, to))) } : {}),
         ...(previous.active ? { active: renamePath(previous.active, from, to) } : {}),
         ...(previous.preview ? { preview: renamePath(previous.preview, from, to) } : {}),
         ...(previous.split ? { split: renamePath(previous.split, from, to) } : {}),
@@ -316,13 +400,16 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
       const nextActive = previous.active && !underPath(previous.active, targetPath)
         ? previous.active
         : previous.tabs.slice(0, Math.max(0, at)).reverse().find((tab) => !underPath(tab, targetPath)) ?? tabs[0];
+      const pinned = (previous.pinned ?? []).filter((tab) => !underPath(tab, targetPath));
       const next: Saved = {
         ...previous,
         tabs,
+        ...(pinned.length ? { pinned } : {}),
         ...(nextActive ? { active: nextActive } : {}),
         ...(previous.recent ? { recent: previous.recent.filter((item) => !underPath(item, targetPath)) } : {}),
       };
       if (!nextActive) delete next.active;
+      if (!pinned.length) delete next.pinned;
       if (previous.preview && underPath(previous.preview, targetPath)) delete next.preview;
       if (previous.split && underPath(previous.split, targetPath)) delete next.split;
       storeSaved(scope, next);
@@ -371,7 +458,10 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
   }, [api, active, revision, outlineRevision]);
   const outlineItems = outline && outline.path === active ? outline.result?.items : undefined;
 
+  useEffect(() => { clearHoverPreviewCache(); }, [revision]);
+
   const onFileSaved = useCallback((savedPath: string) => {
+    clearHoverPreviewCache();
     if (savedPath === active) setOutlineRevision((value) => value + 1);
   }, [active]);
 
@@ -380,7 +470,10 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
     setSavingAll(true);
     try {
       const result = await host.workspace.saveAll(project.id);
-      if (result.saved > 0) setOutlineRevision((value) => value + 1);
+      if (result.saved > 0) {
+        clearHoverPreviewCache();
+        setOutlineRevision((value) => value + 1);
+      }
       if (result.conflicts.length) go({ path: result.conflicts[0]! });
     } finally {
       setSavingAll(false);
@@ -400,51 +493,7 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
   const readingLine = shownCaret?.line ?? topLine;
   const symbolChain = scopeAt(outlineItems, readingLine);
 
-  // ── Definitions and usages ────────────────────────────────────────────────
-  const [results, setResults] = useState<Results>();
-  const lookup = useRef<AbortController>(undefined);
-  /** The usages or text search in progress, run again if leaving the page stops it. */
-  const rerun = useRef<() => void>(undefined);
-  const stopped = useRef<() => void>(undefined);
-  useEffect(() => {
-    if (shown) { const run = stopped.current; stopped.current = undefined; run?.(); return; }
-    stopped.current = rerun.current;
-    rerun.current = undefined;
-    lookup.current?.abort();
-  }, [shown]);
-  /** The usages listed, for widening or narrowing their scope. */
-  const usageQuery = useRef<{ path: string; word: string }>(undefined);
-  const findUsages = useCallback((path: string, word: string, scopeOf: 'module' | 'project') => {
-    if (!api) return;
-    lookup.current?.abort();
-    const controller = lookup.current = new AbortController();
-    const base: Results = { title: m.usages(word), locations: [], loading: true, complete: false, scope: scopeOf, match: { text: word, atColumn: true, matchCase: true } };
-    setResults(base);
-    // A new find is shown even in a maximized editor: it is what the reader just asked for.
-    openWindowRef.current('find');
-    rerun.current = () => findUsages(path, word, scopeOf);
-    api.references({ path, word, scope: scopeOf }, controller.signal).then(
-      (found) => { rerun.current = undefined; setResults({ ...base, locations: found.locations, complete: found.complete, loading: false }); },
-      (error: unknown) => { if (!controller.signal.aborted) { rerun.current = undefined; setResults({ ...base, loading: false, error: host.notify.errorText(error, m.loadFailed) }); } },
-    );
-    usageQuery.current = { path, word };
-  }, [api, host.notify, m]);
-  const goToDeclaration = useCallback((path: string, at: CodeSymbolAt) => {
-    if (!api) return;
-    lookup.current?.abort();
-    rerun.current = undefined;
-    const controller = lookup.current = new AbortController();
-    api.definition({ path, ...at }, controller.signal).then(({ locations }) => {
-      if (controller.signal.aborted) return;
-      if (!locations.length) { setResults({ title: m.noDefinition(at.word), locations: [], loading: false, complete: true }); openWindowRef.current('find'); return; }
-      // F12 or ⌘-click on a declaration itself lists its usages, as Studio does.
-      if (locations.length === 1 && locations[0]!.path === path && locations[0]!.line === at.line) { findUsages(path, at.word, 'project'); return; }
-      if (locations.length === 1) { go(locations[0]!); return; }
-      setResults({ title: m.definitions(at.word), locations, loading: false, complete: true, match: { text: at.word, atColumn: true, matchCase: true } });
-      openWindowRef.current('find');
-    }, (error: unknown) => { if (!controller.signal.aborted) host.notify.error(error, m.loadFailed); });
-  }, [api, findUsages, go, host.notify, m]);
-
+  // ── Definitions, usages, peek & hover ────────────────────────────────────
   const findOptions: TextOptions = saved.find ?? TEXT_OPTIONS;
   // The open file's module: the deepest module directory that holds it.
   const moduleDir = useMemo(() => {
@@ -453,20 +502,43 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
     for (const item of moduleList) if (item.path && active.startsWith(`${item.path}/`) && (best === undefined || item.path.length > best.length)) best = item.path;
     return best;
   }, [active, moduleList]);
-  const textSearch = useCallback((query: string) => {
-    if (!api) return;
-    lookup.current?.abort();
-    const controller = lookup.current = new AbortController();
-    const base: Results = { title: m.textResults(query), locations: [], loading: true, complete: false, match: { text: query, matchCase: findOptions.matchCase, regex: findOptions.regex } };
-    setResults(base);
-    openWindowRef.current('find');
-    rerun.current = () => textSearch(query);
-    const located = (found: SearchResults) => found.hits.map((hit) => ({ path: hit.path, line: hit.line, column: 1, text: hit.text }));
-    findInFiles(api, query, findOptions, scopeDir(findOptions, moduleDir), FIND_LIMIT, controller.signal, (part) => { if (!controller.signal.aborted) setResults({ ...base, locations: located(part) }); }).then(
-      (found) => { rerun.current = undefined; setResults({ ...base, loading: false, complete: !found.more && !found.incomplete, locations: located(found) }); },
-      (error: unknown) => { if (!controller.signal.aborted) { rerun.current = undefined; setResults({ ...base, loading: false, error: host.notify.errorText(error, m.loadFailed) }); } },
-    );
-  }, [api, host.notify, m, findOptions, moduleDir]);
+  const find = useFindSessions({
+    api,
+    shown,
+    messages: m,
+    findOptions,
+    indexReady: index?.state === 'ready',
+    notifyError: host.notify.error,
+    errorText: host.notify.errorText,
+    openFindWindow: () => openWindowRef.current('find'),
+    jump: (place, from) => go(place, 'keep', from),
+  });
+  clearFindRef.current = find.clear;
+  const { findUsages, goToDeclaration, textSearch: runTextSearch } = find;
+  const textSearch = useCallback((query: string) => runTextSearch(query, scopeDir(findOptions, moduleDir)), [runTextSearch, findOptions, moduleDir]);
+
+  // ── File structure quick popup (⌘F12) ─────────────────────────────────────
+  const [structureOpen, setStructureOpen] = useState(false);
+  const [structureFocus, setStructureFocus] = useState(0);
+  const openStructureDialog = useCallback(() => {
+    if (!active) return;
+    setStructureOpen(true);
+    setStructureFocus((value) => value + 1);
+  }, [active]);
+
+  // ── Split pane container width measurement for resizable split ────────────
+  const splitContainerRef = useRef<HTMLDivElement>(null);
+  const [splitContainerWidth, setSplitContainerWidth] = useState(0);
+  useEffect(() => {
+    const element = splitContainerRef.current;
+    if (!element || !splitFile) return;
+    const measure = () => setSplitContainerWidth(element.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [splitFile]);
+  const splitRatio = clampSplitRatio(layout.splitRatio ?? SPLIT_RATIO.default);
 
   // ── Git ───────────────────────────────────────────────────────────────────
   const git = useGit({ api, active, shown, onBlameError: (error) => host.notify.error(error, m.blameFailed) });
@@ -493,6 +565,19 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
     const expanded = (vcs.status?.entries ?? []).filter((entry) => wanted.has(entry.path)).flatMap(changePaths);
     void vcs.rollback(expanded.length ? expanded : paths);
   }, [vcs]);
+  /** Reverts a single changed hunk from the inline Git change gutter popover. */
+  const revertHunk = useCallback(async (path: string, change: GitLineChange) => {
+    if (!api) return;
+    try {
+      const diff = await api.diff(path, { base: 'HEAD' });
+      if (!diff.version) return;
+      await api.revertLines(path, change, diff.version, 'HEAD');
+      vcs.refresh();
+      git.readHead();
+    } catch (error) {
+      host.notify.error(error, m.diff.rollbackFailed);
+    }
+  }, [api, vcs, git, host.notify, m.diff.rollbackFailed]);
   const headMessage = useCallback(async () => {
     if (!api || !head) return undefined;
     const detail = await api.commit(head.head).catch(() => undefined);
@@ -547,6 +632,10 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
     bottom: null,
   }), [layout.treeHidden, layout.left, saved.outline, saved.side]);
   const tw = useToolWindows({ windows, layout, keepLayout, defaults: windowDefaults, fallback: WINDOW_FALLBACK });
+  useEffect(() => {
+    if (!autoLocate || !active || !shown || maximized || tw.shown.left !== 'project') return;
+    void tree.reveal(active).then((found) => { if (found) setFocus({ path: active, token: Date.now() }); });
+  }, [autoLocate, active, shown, maximized, tw.shown.left, tree]);
   const openWindow = (id: string) => {
     setMaximized(false);
     if (isNarrow) setCover(id); else tw.open(id);
@@ -622,7 +711,7 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
     commitFile: (path) => { setCommitOnly((previous) => ({ path, token: (previous?.token ?? 0) + 1 })); showCommitWindow(true); },
     ...(ui.ProjectTerminals ? { openInTerminal } : {}),
     closeAnnotations: () => setAnnotate(false),
-    quote: (path, line) => quoteRef({ path, ...(line !== undefined ? { line } : {}) }),
+    quote: (path, line, text) => quoteRef({ path, ...(line !== undefined ? { line } : {}), ...(text !== undefined ? { text } : {}) }),
     annotate: (path) => { if (path === active) setAnnotate(true); else { annotateNext.current = path; go({ path }); } },
     editor: (name) => sendCommand(name),
     newFile: (folder) => { void createEntry('file', folder); },
@@ -630,24 +719,30 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
     rename: (path) => { void renameEntry(path); },
     remove: (path) => { void removeEntry(path); },
   };
-  const onSymbol = useCallback((path: string, at: CodeSymbolAt, intent: 'definition' | 'usages' | 'menu') => {
-    if (intent === 'definition') goToDeclaration(path, at);
+  const onSymbol = useCallback((path: string, at: CodeSymbolAt, intent: 'definition' | 'usages' | 'menu', pt?: { x: number; y: number }) => {
+    if (intent === 'definition') goToDeclaration(path, at, pt);
     else if (intent === 'usages') findUsages(path, at.word, 'project');
   }, [goToDeclaration, findUsages]);
   const tabMenu = (path: string | undefined, point: { x: number; y: number }) => {
     const reopen = closedTabs.current.find((item) => !saved.tabs.includes(item));
+    const closableAll = saved.tabs.filter((item) => !pinnedSet.has(item));
     const layoutEntries: MenuEntry[] = [
       { kind: 'item', label: maximized ? m.menu.restore : m.menu.maximize, icon: icon(maximized ? 'minimize' : 'maximize'), onSelect: () => setMaximized((value) => !value) },
       { kind: 'item', label: m.menu.reopenClosed, icon: icon('rotate-ccw'), disabled: !reopen, onSelect: () => { if (reopen) go({ path: reopen }); } },
     ];
-    if (!path) { openMenu(point, [{ kind: 'item', label: m.menu.closeAll, icon: icon('square-x'), disabled: !saved.tabs.length, onSelect: () => { void closeTabs(saved.tabs); } }, { kind: 'separator' }, ...layoutEntries]); return; }
+    if (!path) { openMenu(point, [{ kind: 'item', label: m.menu.closeAll, icon: icon('square-x'), disabled: !closableAll.length, onSelect: () => { void closeTabs(closableAll); } }, { kind: 'separator' }, ...layoutEntries]); return; }
     const at = saved.tabs.indexOf(path);
+    const isPinned = pinnedSet.has(path);
+    const closableOthers = saved.tabs.filter((item) => item !== path && !pinnedSet.has(item));
+    const closableRight = saved.tabs.slice(at + 1).filter((item) => !pinnedSet.has(item));
     openMenu(point, tidy([
+      { kind: 'item', label: isPinned ? m.tabs.unpin : m.tabs.pin, icon: icon(isPinned ? 'pin-off' : 'pin'), onSelect: () => togglePin(path) },
+      { kind: 'separator' },
       { kind: 'item', label: m.menu.close, icon: icon('x'), onSelect: () => { void closeTabs([path]); } },
-      { kind: 'item', label: m.menu.closeOthers, icon: icon('copy-x'), disabled: saved.tabs.length < 2, onSelect: () => { void closeTabs(saved.tabs.filter((item) => item !== path)); } },
-      { kind: 'item', label: m.menu.closeRight, icon: icon('arrow-right-to-line'), disabled: at === saved.tabs.length - 1, onSelect: () => { void closeTabs(saved.tabs.slice(at + 1)); } },
-      { kind: 'item', label: m.menu.closeAll, icon: icon('square-x'), onSelect: () => { void closeTabs(saved.tabs); } },
-      ...(path === preview && !dirtySet.has(path) ? [{ kind: 'item' as const, label: m.menu.keep, icon: icon('pin'), onSelect: () => keep(path) }] : []),
+      { kind: 'item', label: m.menu.closeOthers, icon: icon('copy-x'), disabled: !closableOthers.length, onSelect: () => { void closeTabs(closableOthers); } },
+      { kind: 'item', label: m.menu.closeRight, icon: icon('arrow-right-to-line'), disabled: !closableRight.length, onSelect: () => { void closeTabs(closableRight); } },
+      { kind: 'item', label: m.menu.closeAll, icon: icon('square-x'), disabled: !closableAll.length, onSelect: () => { void closeTabs(closableAll); } },
+      ...(path === preview && !dirtySet.has(path) && !isPinned ? [{ kind: 'item' as const, label: m.menu.keep, icon: icon('pin'), onSelect: () => keep(path) }] : []),
       { kind: 'separator' },
       ...layoutEntries,
       { kind: 'separator' },
@@ -705,8 +800,8 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
   }, [splitFile, active, closeSplit, openToSide]);
   const toggleCommitWindow = () => { if (hasGit) toggleWindow('changes'); };
   const openPush = () => { if (!head) return; showCommitWindow(); setPushOpen(true); };
-  const keyActions = useRef({ back, forward, save: () => sendCommand('save'), saveAll: () => { void saveAll(); }, toggleWrap, toggleSplit, toggleCommitWindow, openPush, toggleTerminal: () => toggleWindow('terminal') });
-  keyActions.current = { back, forward, save: () => sendCommand('save'), saveAll: () => { void saveAll(); }, toggleWrap, toggleSplit, toggleCommitWindow, openPush, toggleTerminal: () => toggleWindow('terminal') };
+  const keyActions = useRef({ back, forward, save: () => sendCommand('save'), saveAll: () => { void saveAll(); }, toggleWrap, toggleSplit, toggleCommitWindow, openPush, openStructureDialog, toggleTerminal: () => toggleWindow('terminal') });
+  keyActions.current = { back, forward, save: () => sendCommand('save'), saveAll: () => { void saveAll(); }, toggleWrap, toggleSplit, toggleCommitWindow, openPush, openStructureDialog, toggleTerminal: () => toggleWindow('terminal') };
   // The workbench's Toggle Terminal opens this page's Terminal window while the page is in sight, not the workbench's terminal area.
   const hasTerminals = Boolean(ui.ProjectTerminals);
   useEffect(() => {
@@ -739,6 +834,7 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
         return;
       }
       if (key === 'KeyK' && event.shiftKey && !event.altKey) { event.preventDefault(); keyActions.current.openPush(); return; }
+      if (key === 'F12' && !event.shiftKey && !event.altKey) { event.preventDefault(); keyActions.current.openStructureDialog(); return; }
       if (key === 'KeyE' && !event.shiftKey && !event.altKey) { event.preventDefault(); openSearch('files', ''); return; }
       if (key === 'KeyL' && !event.shiftKey && !event.altKey) { event.preventDefault(); openSearch('all', ':'); return; }
       const pick: SearchTab | undefined = key === 'KeyO' ? (event.altKey ? 'symbols' : event.shiftKey ? 'files' : 'classes')
@@ -783,6 +879,7 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
       if (hasGit) actions.push({ id: 'diff', label: m.git.showDiff, icon: icon('git-compare'), run: () => showDiff(active) });
       if (hasGit) actions.push({ id: 'history', label: m.git.showHistory, icon: icon('history'), run: () => showLog(active) });
       actions.push({ id: 'line', label: m.actions.goToLine, icon: icon('hash'), shortcut: KEYS.line, run: () => openSearch('all', ':') });
+      actions.push({ id: 'file-structure', label: m.outline.quickTitle, icon: icon('list-tree'), shortcut: KEYS.structure, run: openStructureDialog });
       if (canWrite && host.workspace) {
         actions.push({ id: 'rename-file', label: m.actions.renameFile, icon: icon('pencil-line'), run: () => { void renameEntry(active); } });
         actions.push({ id: 'delete-file', label: m.actions.deleteFile, icon: icon('trash-2'), run: () => { void removeEntry(active); } });
@@ -910,6 +1007,8 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
             messages={m} frame={frame} mode={mode} onMode={(next) => update({ mode: next })} onCollapse={tree.collapse}
             onNew={canWrite && host.workspace ? (kind) => { void createEntry(kind, active ? dirName(active) : ''); } : undefined}
             onLocate={active ? () => locate(active) : undefined}
+            autoLocate={autoLocate}
+            onToggleAutoLocate={() => update({ autoLocate: !autoLocate })}
             tree={roots ? {
               rows: tree.rows, active, dirty: dirtySet, focus, label: m.views[mode], newFileLabel: m.fileOps.newFile, onToggle: tree.toggle, onMenu: treeMenu,
               onOpen: (path) => go({ path }, 'preview'), onKeep: (path) => go({ path }),
@@ -926,9 +1025,15 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
           push={{ api, open: pushOpen, onOpenChange: setPushOpen }} onShowLog={() => toggleWindow('git')}
         />
       );
-      case 'find': return results ? (
+      case 'find': return find.activeSession ? (
         <ResultsPanel
-          results={results} messages={m} frame={frame} current={shownTarget ? { path: shownTarget.path, line: shownTarget.line } : undefined}
+          results={find.activeSession.results}
+          sessions={find.sessions}
+          activeSessionId={find.activeId}
+          onSelectSession={find.setActiveId}
+          onCloseSession={find.closeSession}
+          onTogglePinSession={find.togglePinSession}
+          messages={m} frame={frame} current={shownTarget ? { path: shownTarget.path, line: shownTarget.line } : undefined}
           onOpen={(place) => go(place, 'preview')} onKeep={(place) => go(place)}
           onMenu={(targetItem, at, groups) => {
             const fold: MenuEntry[] = [{ kind: 'item', label: m.menu.expandResults, icon: icon('chevrons-up-down'), onSelect: groups.expand }, { kind: 'item', label: m.menu.collapseResults, icon: icon('chevrons-down-up'), onSelect: groups.collapse }];
@@ -936,7 +1041,7 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
             else if (targetItem.location) { const { location } = targetItem; openMenu(at, lineMenu(menuActions, location.path, location.line, location.text, () => go({ path: location.path, line: location.line, column: location.column }))); }
             else openMenu(at, tidy([{ kind: 'item', label: m.menu.open, icon: icon('file'), onSelect: () => go({ path: targetItem.path }) }, ...fold, { kind: 'separator' }, ...fileMenu(menuActions, targetItem.path)]));
           }}
-          {...(results.scope && usageQuery.current ? { onScope: (next: 'module' | 'project') => findUsages(usageQuery.current!.path, usageQuery.current!.word, next) } : {})}
+          {...(find.activeSession.results.scope && find.activeSession.query?.kind === 'usages' ? { onScope: find.widenActiveScope } : {})}
         />
       ) : (
         <>
@@ -1026,9 +1131,48 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
       )}
       <SearchDialog
         api={api} projectId={project.id} messages={m} open={searchOpen && shown} onOpenChange={setSearchOpen} tab={searchTab} onTabChange={setSearchTab} focusToken={searchFocus}
-        query={searchQuery} onQueryChange={setSearchQuery} options={findOptions} onOptionsChange={(find) => update({ find })} module={moduleDir}
+        query={searchQuery} onQueryChange={setSearchQuery} options={findOptions} onOptionsChange={(findOpts) => update({ find: findOpts })} module={moduleDir}
         recent={saved.recent ?? []} actions={actions} activeFile={active} onPick={(place) => go(place)} onTextResults={textSearch}
       />
+      {active && (
+        <FileStructureDialog
+          open={structureOpen && shown}
+          onOpenChange={setStructureOpen}
+          items={outlineItems}
+          loading={outline?.path === active && !outline.result}
+          focusToken={structureFocus}
+          line={readingLine}
+          messages={m}
+          onJump={(line, column) => go({ path: active, line, column })}
+        />
+      )}
+      {find.peek && (
+        <DefinitionPeek
+          api={api}
+          projectId={project.id}
+          word={find.peek.word}
+          locations={find.peek.locations}
+          point={find.peek.point}
+          messages={m}
+          onPick={(place) => { const origin = find.peek?.from; find.setPeek(undefined); go(place, 'keep', origin); }}
+          onOpenInFind={find.openPeekInFind}
+          onClose={() => find.setPeek(undefined)}
+        />
+      )}
+      {find.hover && !find.peek && !menu && (
+        <SymbolHoverCard
+          api={api}
+          projectId={project.id}
+          path={find.hover.path}
+          at={find.hover.at}
+          point={find.hover.point}
+          messages={m}
+          onJump={(place) => { const origin = find.hover ? { path: find.hover.path, line: find.hover.at.line, column: find.hover.at.column } : undefined; find.setHover(undefined); go(place, 'keep', origin); }}
+          onClose={() => find.setHover(undefined)}
+          onHoverEnter={find.keepHoverOpen}
+          onHoverLeave={find.scheduleHoverDismiss}
+        />
+      )}
       {ui.ContextMenu && <ui.ContextMenu at={menu?.at} entries={menu?.entries ?? []} onClose={() => setMenu(undefined)} />}
 
       <div className="relative flex min-h-0 flex-1">
@@ -1066,7 +1210,9 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
               <ui.Tip label={m.actions.forward} kbd={KEYS.forward}><ui.Button size="icon-sm" variant="quiet" aria-label={m.actions.forward} disabled={!history.canForward} onClick={forward}><ArrowRight /></ui.Button></ui.Tip>
             </div>
             <EditorTabs
-              tabs={saved.tabs} active={activeTab} preview={preview} dirty={dirtySet} messages={m} onMenu={tabMenu}
+              tabs={saved.tabs} active={activeTab} preview={preview} dirty={dirtySet} pinned={pinnedSet} messages={m} onMenu={tabMenu}
+              onTogglePin={togglePin}
+              onReorder={reorderTabs}
               // A preview tab is kept; any other maximizes the editor, or restores it, as the IDE's double click does.
               onDoubleClick={(path) => { if (path === preview && !dirtySet.has(path)) keep(path); else setMaximized((value) => !value); }}
               onSelect={(path) => { setFocusedPane('main'); if (path !== activeTab) go({ path }); }}
@@ -1077,9 +1223,13 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
             </div>
           </div>
 
-          <div className="flex min-h-0 flex-1">
+          <div ref={splitContainerRef} className="relative flex min-h-0 flex-1">
             {/* Primary editor pane */}
-            <div className="flex min-w-0 flex-1 flex-col" onMouseDown={() => setFocusedPane('main')}>
+            <div
+              className="flex min-w-0 flex-col"
+              style={splitFile ? { flexGrow: splitRatio, flexBasis: 0 } : { flex: '1 1 0%' }}
+              onMouseDown={() => setFocusedPane('main')}
+            >
               {active && (
                 <div className="flex h-7 shrink-0 items-center gap-1 edge-b pr-1.5">
                   <nav ref={crumbs} aria-label={active} className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto whitespace-nowrap px-3 text-xs text-fg-3 scrollbar-none">
@@ -1089,7 +1239,18 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
                       return (
                         <span key={at} className="flex items-center gap-0.5">
                           {at > 0 && <Chevron className="size-3 text-fg-4" />}
-                          <span onContextMenu={(event) => openMenu(point(event), last ? fileMenu(menuActions, path) : folderMenu(menuActions, path))} className={cn('rounded px-0.5 hover:bg-hover', last && 'text-fg-2')}>{segment}</span>
+                          {last ? (
+                            <span onContextMenu={(event) => openMenu(point(event), fileMenu(menuActions, path))} className="rounded px-0.5 text-fg-2 hover:bg-hover">{segment}</span>
+                          ) : (
+                            <BreadcrumbDirMenu
+                              api={api}
+                              dirPath={path}
+                              label={segment}
+                              currentFile={active}
+                              onSelectFile={(next) => go({ path: next })}
+                              onContextMenu={(event) => openMenu(point(event), folderMenu(menuActions, path))}
+                            />
+                          )}
                         </span>
                       );
                     })}
@@ -1159,7 +1320,11 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
                   onSaved={onFileSaved}
                   onSaveAll={() => { void saveAll(); }}
                   target={shownTarget}
-                  onSymbol={(at, intent) => onSymbol(active, at, intent)}
+                  outline={outlineItems}
+                  stickyScroll
+                  colorHints
+                  onSymbol={(at, intent, pt) => onSymbol(active, at, intent, pt)}
+                  onSymbolHover={(at, pt) => find.onSymbolHover(active, at, pt)}
                   onViewport={git.onViewport}
                   folding
                   command={command}
@@ -1169,6 +1334,7 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
                   baseline={git.baseline}
                   blame={git.blame}
                   onBlameCommit={(hash: string) => showCommit(hash, active)}
+                  {...(canWrite && !readOnly && hasGit ? { onRevertChange: (change: GitLineChange) => revertHunk(active, change) } : {})}
                   {...(quote ? { onLine: (line: { path: string; line: number; text: string }) => quoteRef(line) } : {})}
                 />
               ) : (
@@ -1187,7 +1353,25 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
 
             {/* Optional side-by-side split editor pane */}
             {splitFile && ui.CodeFile && (
-              <div className="flex min-w-0 flex-1 flex-col edge-l max-md:hidden" onMouseDown={() => setFocusedPane('split')}>
+              <div
+                className="relative flex min-w-0 flex-col edge-l max-md:hidden"
+                style={{ flexGrow: 1 - splitRatio, flexBasis: 0 }}
+                onMouseDown={() => setFocusedPane('split')}
+              >
+                {ui.ResizeHandle && splitContainerWidth > 0 && (
+                  <ui.ResizeHandle
+                    axis="x"
+                    grow={-1}
+                    value={Math.round(splitContainerWidth * (1 - splitRatio))}
+                    min={Math.max(200, Math.round(splitContainerWidth * 0.2))}
+                    max={Math.round(splitContainerWidth * 0.8)}
+                    label={m.editor.split}
+                    className="absolute inset-y-0 -left-1 z-10 w-2"
+                    onPreview={(rightPx) => resize({ splitRatio: clampSplitRatio(1 - rightPx / splitContainerWidth) })}
+                    onChange={(rightPx) => keepLayout({ splitRatio: clampSplitRatio(1 - rightPx / splitContainerWidth) })}
+                    onReset={() => keepLayout({ splitRatio: SPLIT_RATIO.default })}
+                  />
+                )}
                 <div className="flex h-7 shrink-0 items-center gap-1 edge-b pl-3 pr-1">
                   {ui.Menu ? (
                     <ui.Menu
@@ -1235,7 +1419,13 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
                   onEditState={setSplitEdit}
                   onSaved={onFileSaved}
                   onSaveAll={() => { void saveAll(); }}
-                  onSymbol={(at, intent) => onSymbol(splitFile, at, intent)}
+                  target={splitTarget && splitTarget.path === splitFile ? splitTarget : undefined}
+                  stickyScroll
+                  colorHints
+                  onSymbol={(at, intent, pt) => onSymbol(splitFile, at, intent, pt)}
+                  onSymbolHover={(at, pt) => find.onSymbolHover(splitFile, at, pt)}
+                  onCaret={(line: number, column: number) => setSplitCaret({ path: splitFile, line, column })}
+                  onTopLine={(line: number) => { tops.current.set(splitFile, line); }}
                   folding
                   command={splitCommand}
                   onMenu={(at, pt) => codeMenuAt(splitFile, 'split', at, pt)}
@@ -1286,12 +1476,22 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
           </ui.Tip>
         )}
         <span className="flex-1" />
-        {(active || activeEdit) && (
+        {(activeEditPath || activeEdit) && (
           <EditorStatus
-            messages={m} keys={KEYS} path={active} line={shownCaret?.line ?? topLine} column={shownCaret?.column} edit={activeEdit}
-            indent={activeEditPath ? currentIndent : undefined} onIndent={setIndent} wordWrap={Boolean(layout.wordWrap)} onToggleWrap={toggleWrap}
-            readOnly={readOnly} onToggleReadOnly={canWrite ? () => setReadOnly((value) => !value) : undefined}
-            onGoToLine={() => openSearch('all', ':')} onMenu={openMenu}
+            messages={m}
+            keys={KEYS}
+            path={activeEditPath}
+            line={focusedPane === 'split' && splitFile ? (shownSplitCaret?.line ?? tops.current.get(splitFile) ?? 1) : (shownCaret?.line ?? topLine)}
+            column={focusedPane === 'split' && splitFile ? shownSplitCaret?.column : shownCaret?.column}
+            edit={activeEdit}
+            indent={activeEditPath ? currentIndent : undefined}
+            onIndent={setIndent}
+            wordWrap={Boolean(layout.wordWrap)}
+            onToggleWrap={toggleWrap}
+            readOnly={readOnly}
+            onToggleReadOnly={canWrite ? () => setReadOnly((value) => !value) : undefined}
+            onGoToLine={() => openSearch('all', ':')}
+            onMenu={openMenu}
           />
         )}
       </div>

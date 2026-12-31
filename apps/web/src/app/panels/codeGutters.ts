@@ -1,6 +1,7 @@
-import { RangeSet, StateField, Text, type Extension, type Range } from '@codemirror/state';
+import { Facet, RangeSet, StateField, Text, type EditorState, type Extension, type Range } from '@codemirror/state';
 import { gutter, GutterMarker, type EditorView } from '@codemirror/view';
 import { Chunk } from '@codemirror/merge';
+import type { GitLineChange } from '@contracts';
 
 /** Who last changed some lines: consecutive lines of one commit, and the commits by hash (`GitBlame` in the contracts has this shape). */
 export interface BlameView {
@@ -8,43 +9,171 @@ export interface BlameView {
   commits: Readonly<Record<string, { author: string; date: string; summary: string }>>;
 }
 
+/** One contiguous diff hunk between a committed `baseline` and the current document. */
+export interface ChangeHunk {
+  kind: 'added' | 'modified' | 'deleted';
+  beforeLines: string[];
+  afterLines: string[];
+  change: GitLineChange;
+  startLine: number;
+  endLine: number;
+}
+
 /** Lines changed against an earlier version of the file, as the IDE's gutter marks them; the diff gives up rather than stall on a huge file. */
 const DIFF = { scanLimit: 2_000, timeout: 200 };
+const normalizeLines = (value: string) => value.replace(/\r\n?/g, '\n');
+
+/** The line a position starts, counted from zero; a position past the end is the line after the last. */
+const lineIndex = (doc: Text, position: number) => (position > doc.length ? doc.lines : doc.lineAt(position).number - 1);
+
+function sliceLines(doc: Text, startZero: number, endZero: number): string[] {
+  const out: string[] = [];
+  for (let index = startZero; index < endZero; index++) {
+    const number = index + 1;
+    if (number >= 1 && number <= doc.lines) out.push(doc.line(number).text);
+  }
+  return out;
+}
+
+function buildHunks(baseline: Text, doc: Text): ChangeHunk[] {
+  const hunks: ChangeHunk[] = [];
+  for (const chunk of Chunk.build(baseline, doc, DIFF)) {
+    const beforeRange: [number, number] = [lineIndex(baseline, chunk.fromA), lineIndex(baseline, chunk.toA)];
+    const afterRange: [number, number] = [lineIndex(doc, chunk.fromB), lineIndex(doc, chunk.toB)];
+    const change: GitLineChange = { before: beforeRange, after: afterRange };
+    const beforeLines = sliceLines(baseline, beforeRange[0], beforeRange[1]);
+    const afterLines = sliceLines(doc, afterRange[0], afterRange[1]);
+    if (chunk.fromB === chunk.toB) {
+      const anchor = doc.lineAt(Math.min(chunk.fromB, doc.length)).number;
+      hunks.push({ kind: 'deleted', beforeLines, afterLines, change, startLine: anchor, endLine: anchor });
+      continue;
+    }
+    const kind: 'added' | 'modified' = chunk.fromA === chunk.toA ? 'added' : 'modified';
+    const startLine = doc.lineAt(chunk.fromB).number;
+    const endLine = doc.lineAt(Math.min(chunk.endB, doc.length)).number;
+    hunks.push({ kind, beforeLines, afterLines, change, startLine, endLine });
+  }
+  return hunks;
+}
+
+/** Computes all changed hunks between `baseline` (HEAD) and `docText` (current buffer). */
+export function computeChangeHunks(baseline: string, docText: string): ChangeHunk[] {
+  const before = Text.of(normalizeLines(baseline).split('\n'));
+  const after = Text.of(normalizeLines(docText).split('\n'));
+  return buildHunks(before, after);
+}
 
 class ChangeMarker extends GutterMarker {
   override elementClass: string;
-  constructor(readonly kind: 'added' | 'modified' | 'deleted') {
+  constructor(readonly kind: 'added' | 'modified' | 'deleted', readonly interactive: boolean) {
     super();
-    this.elementClass = `cm-change-${kind}`;
+    this.elementClass = interactive ? `cm-change-${kind} cm-change-interactive` : `cm-change-${kind}`;
   }
-  override eq(other: GutterMarker) { return other instanceof ChangeMarker && other.kind === this.kind; }
+  override eq(other: GutterMarker) {
+    return other instanceof ChangeMarker && other.kind === this.kind && other.interactive === this.interactive;
+  }
 }
-const MARKERS = { added: new ChangeMarker('added'), modified: new ChangeMarker('modified'), deleted: new ChangeMarker('deleted') };
 
-function changeMarkers(baseline: Text, doc: Text): RangeSet<GutterMarker> {
+const STATIC_MARKERS = {
+  added: new ChangeMarker('added', false),
+  modified: new ChangeMarker('modified', false),
+  deleted: new ChangeMarker('deleted', false),
+};
+
+const INTERACTIVE_MARKERS = {
+  added: new ChangeMarker('added', true),
+  modified: new ChangeMarker('modified', true),
+  deleted: new ChangeMarker('deleted', true),
+};
+
+function markersFromHunks(hunks: readonly ChangeHunk[], doc: Text, interactive: boolean): RangeSet<GutterMarker> {
+  const palette = interactive ? INTERACTIVE_MARKERS : STATIC_MARKERS;
   const marks: Array<Range<GutterMarker>> = [];
-  for (const chunk of Chunk.build(baseline, doc, DIFF)) {
-    if (chunk.fromB === chunk.toB) {
-      // Lines removed: a mark on the line that follows them.
-      marks.push(MARKERS.deleted.range(doc.lineAt(Math.min(chunk.fromB, doc.length)).from));
+  for (const hunk of hunks) {
+    const marker = palette[hunk.kind];
+    if (hunk.kind === 'deleted') {
+      const lineNumber = Math.max(1, Math.min(doc.lines, hunk.startLine));
+      marks.push(marker.range(doc.line(lineNumber).from));
       continue;
     }
-    const marker = chunk.fromA === chunk.toA ? MARKERS.added : MARKERS.modified;
-    const last = doc.lineAt(Math.min(chunk.endB, doc.length)).number;
-    for (let number = doc.lineAt(chunk.fromB).number; number <= last; number++) marks.push(marker.range(doc.line(number).from));
+    const last = Math.min(doc.lines, hunk.endLine);
+    for (let number = Math.max(1, hunk.startLine); number <= last; number++) {
+      marks.push(marker.range(doc.line(number).from));
+    }
   }
   return RangeSet.of(marks, true);
 }
 
+interface ChangeState {
+  hunks: readonly ChangeHunk[];
+  markers: RangeSet<GutterMarker>;
+}
+
+const EMPTY_HUNKS: readonly ChangeHunk[] = [];
+const EMPTY_CHANGE_STATE: ChangeState = { hunks: EMPTY_HUNKS, markers: RangeSet.empty };
+
+interface ChangeBaselineConfig {
+  before: Text;
+  interactive: boolean;
+}
+
+const changeBaselineFacet = Facet.define<ChangeBaselineConfig | null, ChangeBaselineConfig | null>({
+  combine: (values) => values.at(-1) ?? null,
+});
+
+const changeStateField = StateField.define<ChangeState>({
+  create(state) {
+    const config = state.facet(changeBaselineFacet);
+    if (!config) return EMPTY_CHANGE_STATE;
+    const hunks = buildHunks(config.before, state.doc);
+    return { hunks, markers: markersFromHunks(hunks, state.doc, config.interactive) };
+  },
+  update(value, transaction) {
+    const prevConfig = transaction.startState.facet(changeBaselineFacet);
+    const nextConfig = transaction.state.facet(changeBaselineFacet);
+    if (!nextConfig) return EMPTY_CHANGE_STATE;
+    if (prevConfig !== nextConfig || transaction.docChanged) {
+      const hunks = buildHunks(nextConfig.before, transaction.state.doc);
+      return { hunks, markers: markersFromHunks(hunks, transaction.state.doc, nextConfig.interactive) };
+    }
+    return value;
+  },
+});
+
+/** Reads the cached diff hunks from a CodeMirror state configured with `changeGutter`. */
+export function readChangeHunks(state: EditorState): readonly ChangeHunk[] {
+  return state.field(changeStateField, false)?.hunks ?? EMPTY_HUNKS;
+}
+
 /** A gutter beside the line numbers marking lines added, changed or removed since `baseline` (the file as committed). */
-export function changeGutter(baseline: string | undefined): Extension {
+export function changeGutter(
+  baseline: string | undefined,
+  onHunkClick?: (hunk: ChangeHunk, point: { x: number; y: number }) => void,
+): Extension {
   if (baseline === undefined) return [];
-  const before = Text.of(baseline.split('\n'));
-  const field = StateField.define<RangeSet<GutterMarker>>({
-    create: (state) => changeMarkers(before, state.doc),
-    update: (value, transaction) => (transaction.docChanged ? changeMarkers(before, transaction.state.doc) : value),
-  });
-  return [field, gutter({ class: 'cm-change-gutter', markers: (view) => view.state.field(field) })];
+  const before = Text.of(normalizeLines(baseline).split('\n'));
+  const interactive = Boolean(onHunkClick);
+  return [
+    changeBaselineFacet.of({ before, interactive }),
+    changeStateField,
+    gutter({
+      class: 'cm-change-gutter',
+      markers: (view) => view.state.field(changeStateField).markers,
+      ...(onHunkClick ? {
+        domEventHandlers: {
+          mousedown(view, block, event) {
+            if (!(event instanceof MouseEvent) || event.button !== 0) return false;
+            const lineNumber = view.state.doc.lineAt(block.from).number;
+            const hunk = view.state.field(changeStateField).hunks.find((item) => item.startLine <= lineNumber && lineNumber <= item.endLine);
+            if (!hunk) return false;
+            event.preventDefault();
+            onHunkClick(hunk, { x: event.clientX, y: event.clientY });
+            return true;
+          },
+        },
+      } : {}),
+    }),
+  ];
 }
 
 class BlameMarker extends GutterMarker {

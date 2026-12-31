@@ -24,6 +24,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - The side panel now keeps its open state, tabs, and active tab separately for each conversation on Web, Mac, and Windows instead of sharing them across conversations in the same project.
 - iPhone opens conversations that are not cached yet, and keeps the current conversation open after a network channel reconnects.
 - File paths in messages only appear clickable on Web and mobile when the file can actually be previewed. Missing or unresolvable names stay plain text instead of opening an empty error panel.
+- Studio now preserves scroll and cursor position when jumping to declarations and returning to tabs, previews Android XML drawables (including `@color/*` resolution) and rich files, and adds `Cmd/Ctrl+Hover` previews, in-place multi-definition peek, `⌘F12` file structure, sticky scroll, XML/region/indent folding, inline color swatches and Git hunk revert, pinnable/draggable tabs, resizable split editing, multi-tab Find results, breadcrumb folder menus, and Android XML class / TypeScript path-alias navigation.
 
 ### Fixes
 

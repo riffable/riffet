@@ -11,7 +11,7 @@
 // bridge to an isolated view.
 
 import { createContext, createElement, useContext, useEffect, useMemo, useSyncExternalStore, type ComponentProps, type ComponentType, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
-import type { AppSettings, AppSettingsUpdate, GitLineChange, GitStatus, ModelInfo, Run, Session, SyncLane, TimelinePage, TimelineRow, TurnOutlineV3 } from '@contracts';
+import type { AppSettings, AppSettingsUpdate, CodeOutlineItem, GitLineChange, GitStatus, ModelInfo, Run, Session, SyncLane, TimelinePage, TimelineRow, TurnOutlineV3 } from '@contracts';
 
 // The message bridge of isolated views: protocol types and limits. The client a view bundles is `bridge-client.ts`.
 export * from './bridge.js';
@@ -281,7 +281,8 @@ export type PluginIconName =
   | 'file' | 'file-search' | 'folder-search' | 'folder-open' | 'list-tree' | 'arrow-up-right' | 'link' | 'text-select' | 'pin' | 'minimize' | 'star' | 'star-filled'
   | 'rotate-ccw' | 'copy-x' | 'arrow-right-to-line' | 'square-x' | 'chevrons-up-down' | 'hash'
   | 'file-plus' | 'folder-plus' | 'pencil-line' | 'trash-2' | 'undo-2' | 'lock' | 'wrap-text' | 'columns-2'
-  | 'arrow-up' | 'arrow-down' | 'download' | 'rows-2' | 'tag' | 'git-merge' | 'square-check' | 'ellipsis' | 'compass';
+  | 'arrow-up' | 'arrow-down' | 'download' | 'rows-2' | 'tag' | 'git-merge' | 'square-check' | 'ellipsis' | 'compass'
+  | 'eye' | 'eye-off' | 'pin-off' | 'layers';
 
 export type IconComponent = ComponentType<{ className?: string }>;
 
@@ -461,6 +462,16 @@ export interface CodeFileProps {
   onMenu?(at: CodeMenuAt, point: { x: number; y: number }): void;
   /** Added 2026-11: runs a command in the file, as a menu entry does; a new `token` runs it again. */
   command?: { name: CodeFileCommandName; token: number } | undefined;
+  /** Added 2026-12: file declarations used for sticky scroll headers. */
+  outline?: readonly CodeOutlineItem[] | undefined;
+  /** Added 2026-12: pins enclosing declarations at the top of the viewport while scrolling. */
+  stickyScroll?: boolean;
+  /** Added 2026-12: draws subtle indent guides and inline color swatches for hex/ARGB color literals. */
+  colorHints?: boolean;
+  /** Added 2026-12: called when the reader holds ⌘/Ctrl and hovers an identifier (`null` when leaving). */
+  onSymbolHover?(at: CodeSymbolAt | null, point: { x: number; y: number }): void;
+  /** Added 2026-12: reverts one changed hunk clicked in the inline Git change gutter. */
+  onRevertChange?(change: GitLineChange): Promise<void> | void;
 }
 /**
  * A right-click in a `CodeFile`: where the caret went, the identifier there, the selected text it was inside, or a line number (`gutter`).
@@ -736,6 +747,8 @@ export interface WorkspaceService {
   rename(projectId: string, from: string): Promise<string | undefined>;
   /** Deletes `path` (with 24h undo toast when recoverable, or permanent confirmation when too large). */
   remove(projectId: string, path: string, options?: { onRestored?: () => void }): Promise<boolean>;
+  /** Added 2026-12: releases cached editor state (undo history, folds, scroll) for a closed tab. */
+  dropSession?(projectId: string, path: string): void;
 }
 
 /** A project's last Git status, or why there is none (`code` `NOT_A_GIT_REPOSITORY`, say). */

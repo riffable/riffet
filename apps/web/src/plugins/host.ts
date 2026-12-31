@@ -33,7 +33,7 @@ import { timelineItem } from '../sync/rows';
 import { allowedRequestPath, assertDeclaredSettings, declaredSettings } from './access';
 import { pluginIcon } from './icons';
 import { ModelField } from './ModelField';
-import { CodeFile, FileIcon } from './CodeFile';
+import { CodeFile, FileIcon, invalidatePreviewCache, movePreviewCache } from './CodeFile';
 import { GitGraph } from './GitGraph';
 import { takeHostCommand } from './hostCommands';
 import { PluginContextMenu, PluginMenu, PluginPopover, PluginQuickPanel } from './PluginOverlays';
@@ -158,6 +158,7 @@ function createWorkspaceService(lists: WorkbenchStores['lists']): WorkspaceServi
       catch (error) { reportWorkspaceError(error, i18n._(msg`无法重命名`)); return undefined; }
       fileDrafts.move(projectId, from, to);
       editorSessions.move(projectId, from, to);
+      movePreviewCache(projectId, from, to);
       return to;
     },
     remove: async (projectId, path, options) => {
@@ -176,6 +177,7 @@ function createWorkspaceService(lists: WorkbenchStores['lists']): WorkspaceServi
       }
       fileDrafts.dropUnder(projectId, path);
       editorSessions.dropUnder(projectId, path);
+      invalidatePreviewCache(projectId, path);
       if (restoreId) {
         const id = restoreId;
         const name = baseName(path);
@@ -184,6 +186,9 @@ function createWorkspaceService(lists: WorkbenchStores['lists']): WorkspaceServi
         } } });
       }
       return true;
+    },
+    dropSession: (projectId, path) => {
+      editorSessions.dropUnder(projectId, path);
     },
   };
 }

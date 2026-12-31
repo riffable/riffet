@@ -499,6 +499,9 @@ export async function findDefinitions(nav: CodeNav, query: DefinitionQuery): Pro
     if (reference === 'system') return { locations: [] };
     const defined = await indexedResources(nav, file, reference);
     if (defined) return pack(nav, defined);
+  } else if (ext === 'xml') {
+    const xmlClass = await xmlJvmDefinitions(nav, file, text, source, column, word);
+    if (xmlClass.length) return pack(nav, xmlClass);
   }
 
   // 1. The file itself. A name after a dot is a member of something else, so what is nearest above does not shadow it.
@@ -762,6 +765,112 @@ async function jvmDefinitions(nav: CodeNav, file: string, text: string, word: st
   return [];
 }
 
+const MANIFEST_PACKAGE = /<manifest\b[^>]*\bpackage\s*=\s*["']([\w.]+)["']/;
+const GRADLE_NAMESPACE = /(?:^|[{;])\s*namespace\s*(?:=|[ \t]+)\s*["']([\w.]+)["']/m;
+
+/** The Android package/namespace for an XML file, reading only nearby manifest and Gradle build files. */
+async function androidNamespace(nav: CodeNav, file: string, text: string): Promise<string | undefined> {
+  if (path.posix.basename(file) === 'AndroidManifest.xml') {
+    const own = MANIFEST_PACKAGE.exec(text.slice(0, 8000))?.[1];
+    if (own) return own;
+  }
+  const checked = new Set<string>([file]);
+  const readManifest = async (manifest: string) => {
+    if (checked.has(manifest)) return undefined;
+    checked.add(manifest);
+    const content = await nav.text(manifest);
+    return content ? MANIFEST_PACKAGE.exec(content.slice(0, 8000))?.[1] : undefined;
+  };
+  let dir = dirOf(file);
+  for (let depth = 0; depth < 6; depth++) {
+    const prefix = dir ? `${dir}/` : '';
+    const pkg = await readManifest(`${prefix}AndroidManifest.xml`);
+    if (pkg) return pkg;
+    for (const gradle of ['build.gradle.kts', 'build.gradle']) {
+      const content = await nav.text(`${prefix}${gradle}`);
+      if (content === undefined) continue;
+      const ns = GRADLE_NAMESPACE.exec(content.slice(0, 32_000))?.[1];
+      if (ns) return ns;
+      return readManifest(`${prefix}src/main/AndroidManifest.xml`);
+    }
+    if (!dir) break;
+    dir = dirOf(dir);
+  }
+  return undefined;
+}
+
+async function xmlJvmFallback(nav: CodeNav, file: string, className: string): Promise<CodeLocation[]> {
+  if (!isCapitalised(className)) return [];
+  const named = await jvmDefinitions(nav, file, '', className);
+  if (named.length) return named;
+  const changed = await nav.symbols?.changedSince(nav.root, 'jvm');
+  if (!changed) return [];
+  return (await indexedDefinitions(nav, file, 'jvm', className, [], changed)) ?? [];
+}
+
+const MAX_XML_FQN_EDGE = 512;
+
+function isXmlFqnChar(code: number): boolean {
+  return (
+    (code >= 65 && code <= 90) ||   // A-Z
+    (code >= 97 && code <= 122) ||  // a-z
+    (code >= 48 && code <= 57) ||   // 0-9
+    code === 95 ||                  // _
+    code === 36 ||                  // $
+    code === 46                     // .
+  );
+}
+
+function scanXmlFqnPrefix(text: string): string {
+  let start = text.length;
+  const minStart = Math.max(0, text.length - MAX_XML_FQN_EDGE);
+  while (start > minStart && isXmlFqnChar(text.charCodeAt(start - 1))) start--;
+  return text.slice(start);
+}
+
+function scanXmlFqnSuffix(text: string): string {
+  let end = 0;
+  const maxEnd = Math.min(text.length, MAX_XML_FQN_EDGE);
+  while (end < maxEnd && isXmlFqnChar(text.charCodeAt(end))) end++;
+  return text.slice(0, end);
+}
+
+/** Resolve a Kotlin/Java class referenced in an Android XML file (`android:name`, `tools:context`, `<pkg.CustomView>`). */
+async function xmlJvmDefinitions(nav: CodeNav, file: string, text: string, source: string, column: number, word: string): Promise<CodeLocation[]> {
+  const before = source.slice(0, column - 1);
+  const after = source.slice(column - 1 + word.length);
+  const prefix = scanXmlFqnPrefix(before);
+  const suffix = scanXmlFqnSuffix(after);
+  const raw = `${prefix}${word}${suffix}`.replace(/\.+$/, '');
+  if (!raw || raw === '.' || raw.includes('..')) return [];
+
+  // When the cursor sits on a capitalised outer class in `pkg.Outer.Inner` / `pkg.Outer$Inner`, jump to that class.
+  const candidate = isCapitalised(word) && /^[.$]/.test(suffix) ? `${prefix}${word}` : raw;
+  const normalized = candidate.replace(/\$/g, '.');
+  const last = tail(normalized);
+  if (!isCapitalised(word) && !isCapitalised(last)) return [];
+
+  if (normalized.startsWith('.')) {
+    const pkg = await androidNamespace(nav, file, text);
+    if (pkg) {
+      const resolved = await jvmResolve(nav, file, `${pkg}${normalized}`);
+      if (resolved.length) return resolved;
+    }
+    const relative = normalized.slice(1);
+    if (relative.includes('.') && isCapitalised(relative.split('.')[0]!)) {
+      const nested = await jvmResolve(nav, file, relative);
+      if (nested.length) return nested;
+    }
+    return xmlJvmFallback(nav, file, last);
+  }
+
+  if (normalized.includes('.')) {
+    return jvmResolve(nav, file, normalized);
+  }
+
+  return xmlJvmFallback(nav, file, last);
+}
+
 // ── TypeScript and JavaScript ────────────────────────────────────────────────
 
 export interface TsBinding { local: string; imported: string; spec: string; reexport: boolean }
@@ -791,17 +900,168 @@ export function parseTsImports(text: string): { bindings: TsBinding[]; stars: st
 
 const TS_EXTENSIONS = ['ts', 'tsx', 'mts', 'cts', 'js', 'jsx', 'mjs', 'cjs'];
 
-/** A relative module specifier as the file it names; packages and path aliases are not resolved. */
-async function resolveTsSpec(nav: CodeNav, from: string, spec: string): Promise<string | undefined> {
-  if (!spec.startsWith('.')) return undefined;
-  const base = path.posix.join(dirOf(from), spec);
-  if (base === '..' || base.startsWith('../')) return undefined;
+interface TsPathMapping {
+  prefix: string;
+  suffix: string;
+  wildcard: boolean;
+  baseDir: string;
+  targets: string[];
+}
+interface TsConfigPaths {
+  baseUrl?: string;
+  paths: TsPathMapping[];
+}
+
+const MAX_TSCONFIG_CACHE = 100;
+const TSCONFIG_CACHE_TTL_MS = 5_000;
+interface TsConfigCacheEntry {
+  value: TsConfigPaths | null;
+  expiresAt: number;
+}
+// perf-rules: allow tsconfig paths cache bounded to 100 entries with a 5s TTL; oldest entry evicted once the cap is reached
+const tsConfigCache = new Map<string, TsConfigCacheEntry>();
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Join `rel` onto project-relative directory `dir`, returning `undefined` if it escapes the project root. */
+function joinProjectDir(dir: string, rel: string): string | undefined {
+  if (!rel || rel.startsWith('/')) return undefined;
+  const joined = path.posix.normalize(dir ? `${dir}/${rel}` : rel).replace(/\/+$/, '');
+  if (joined === '.') return '';
+  if (!joined || joined === '..' || joined.startsWith('../') || joined.startsWith('/')) return undefined;
+  return joined;
+}
+
+function joinProjectPath(dir: string, rel: string): string | undefined {
+  const joined = joinProjectDir(dir, rel);
+  return joined ? joined : undefined;
+}
+
+function parseJsoncObject(text: string): Record<string, unknown> | undefined {
+  try {
+    const withoutComments = text.replace(/^\uFEFF/, '').replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, match => (match.startsWith('"') ? match : ''));
+    const clean = withoutComments.replace(/"(?:\\.|[^"\\])*"|,(?=\s*[}\]])/g, match => (match.startsWith('"') ? match : ''));
+    const parsed: unknown = JSON.parse(clean);
+    return isRecord(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function readExtendedTsConfig(nav: CodeNav, configDir: string, ext: string): Promise<{ dir: string; parsed: Record<string, unknown> } | undefined> {
+  if (!ext.startsWith('.')) return undefined;
+  const candidates = ext.endsWith('.json') ? [ext] : [ext, `${ext}.json`];
+  for (const rel of candidates) {
+    const target = joinProjectPath(configDir, rel);
+    if (!target) continue;
+    const raw = await nav.text(target);
+    if (raw === undefined) continue;
+    const parsed = parseJsoncObject(raw);
+    if (parsed) return { dir: dirOf(target), parsed };
+  }
+  return undefined;
+}
+
+function buildTsConfigPaths(configDir: string, parsed: Record<string, unknown>, baseConfig?: { dir: string; parsed: Record<string, unknown> }): TsConfigPaths | null {
+  const childOpts = isRecord(parsed.compilerOptions) ? parsed.compilerOptions : undefined;
+  const baseOpts = baseConfig && isRecord(baseConfig.parsed.compilerOptions) ? baseConfig.parsed.compilerOptions : undefined;
+  const childBaseUrl = typeof childOpts?.baseUrl === 'string' ? joinProjectDir(configDir, childOpts.baseUrl) : undefined;
+  const inheritedBaseUrl = typeof baseOpts?.baseUrl === 'string' ? joinProjectDir(baseConfig!.dir, baseOpts.baseUrl) : undefined;
+  const baseUrl = childBaseUrl ?? inheritedBaseUrl;
+
+  const byPattern = new Map<string, TsPathMapping>();
+  const addPaths = (rawPaths: unknown, effectiveBase: string) => {
+    if (!isRecord(rawPaths)) return;
+    for (const [pattern, rawTargets] of Object.entries(rawPaths)) {
+      if (!Array.isArray(rawTargets)) continue;
+      const targets = rawTargets.filter((item): item is string => typeof item === 'string' && item.length > 0);
+      if (!targets.length) continue;
+      const star = pattern.indexOf('*');
+      if (star >= 0 && pattern.indexOf('*', star + 1) >= 0) continue;
+      byPattern.set(pattern, {
+        prefix: star >= 0 ? pattern.slice(0, star) : pattern,
+        suffix: star >= 0 ? pattern.slice(star + 1) : '',
+        wildcard: star >= 0,
+        baseDir: effectiveBase,
+        targets,
+      });
+    }
+  };
+
+  if (baseConfig) addPaths(baseOpts?.paths, inheritedBaseUrl ?? baseConfig.dir);
+  addPaths(childOpts?.paths, childBaseUrl ?? inheritedBaseUrl ?? configDir);
+
+  if (baseUrl === undefined && !byPattern.size) return null;
+  const paths = [...byPattern.values()].sort((a, b) => Number(a.wildcard) - Number(b.wildcard) || b.prefix.length - a.prefix.length);
+  return { ...(baseUrl !== undefined ? { baseUrl } : {}), paths };
+}
+
+async function findTsConfigPaths(nav: CodeNav, startDir: string): Promise<TsConfigPaths | null> {
+  const key = `${nav.root}\0${startDir}`;
+  const now = Date.now();
+  const cached = tsConfigCache.get(key);
+  if (cached && now < cached.expiresAt) return cached.value;
+  if (cached) tsConfigCache.delete(key);
+  let result: TsConfigPaths | null = null;
+  for (let dir = startDir; ; dir = dirOf(dir)) {
+    const configPath = dir ? `${dir}/tsconfig.json` : 'tsconfig.json';
+    const raw = await nav.text(configPath);
+    if (raw !== undefined) {
+      const parsed = parseJsoncObject(raw);
+      if (parsed) {
+        const baseConfig = typeof parsed.extends === 'string' ? await readExtendedTsConfig(nav, dir, parsed.extends) : undefined;
+        result = buildTsConfigPaths(dir, parsed, baseConfig);
+      }
+      break;
+    }
+    if (!dir) break;
+  }
+  tsConfigCache.delete(key);
+  if (tsConfigCache.size >= MAX_TSCONFIG_CACHE) {
+    const oldest = tsConfigCache.keys().next().value;
+    if (oldest !== undefined) tsConfigCache.delete(oldest);
+  }
+  tsConfigCache.set(key, { value: result, expiresAt: Date.now() + TSCONFIG_CACHE_TTL_MS });
+  return result;
+}
+
+async function resolveTsBase(nav: CodeNav, base: string): Promise<string | undefined> {
   const candidates: string[] = [];
   const emitted = /\.(?:js|jsx|mjs|cjs)$/.exec(base);
   // TypeScript's ESM imports name the emitted `.js` file; the source is the `.ts` beside it.
   if (emitted) for (const ext of ['ts', 'tsx', 'mts', 'cts']) candidates.push(`${base.slice(0, -emitted[0].length)}.${ext}`);
   candidates.push(base, ...TS_EXTENSIONS.map(ext => `${base}.${ext}`), ...TS_EXTENSIONS.map(ext => `${base}/index.${ext}`));
   for (const candidate of candidates) if (await nav.isFile(candidate)) return candidate;
+  return undefined;
+}
+
+/** A relative module specifier or `tsconfig.json` `paths`/`baseUrl` alias as the file it names. */
+async function resolveTsSpec(nav: CodeNav, from: string, spec: string): Promise<string | undefined> {
+  if (spec.startsWith('.')) {
+    const base = joinProjectPath(dirOf(from), spec);
+    return base ? resolveTsBase(nav, base) : undefined;
+  }
+  const config = await findTsConfigPaths(nav, dirOf(from));
+  if (!config) return undefined;
+  for (const mapping of config.paths) {
+    let matched: string | undefined;
+    if (!mapping.wildcard) {
+      if (spec === mapping.prefix) matched = '';
+    } else if (spec.length >= mapping.prefix.length + mapping.suffix.length && spec.startsWith(mapping.prefix) && spec.endsWith(mapping.suffix)) {
+      matched = spec.slice(mapping.prefix.length, spec.length - mapping.suffix.length);
+    }
+    if (matched === undefined) continue;
+    for (const target of mapping.targets) {
+      const rel = mapping.wildcard ? target.replace('*', () => matched) : target;
+      const base = joinProjectPath(mapping.baseDir, rel);
+      const hit = base ? await resolveTsBase(nav, base) : undefined;
+      if (hit) return hit;
+    }
+  }
+  if (config.baseUrl !== undefined) {
+    const base = joinProjectPath(config.baseUrl, spec);
+    if (base) return resolveTsBase(nav, base);
+  }
   return undefined;
 }
 

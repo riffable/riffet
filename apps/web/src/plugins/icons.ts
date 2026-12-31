@@ -9,6 +9,7 @@ import {
   IconRotateCcw, IconCopyX, IconArrowRightToLine, IconSquareX, IconChevronsUpDown, IconHash, IconStar, IconStarFilled,
   IconFilePlus, IconFolderPlus, IconPencilLine, IconTrash2, IconUndo2, IconLock, IconWrapText, IconColumns2,
   IconArrowUp, IconArrowDown, IconDownload, IconRows2, IconTag, IconGitMerge, IconSquareCheck, IconEllipsis, IconCompass,
+  IconEye, IconEyeOff, IconPinOff, IconLayers,
 } from '@/components/icons';
 
 /** What each name of the plugin SDK's icon vocabulary draws. */
@@ -29,6 +30,7 @@ const ICONS: Record<PluginIconName, IconComponent> = {
   'square-x': IconSquareX, 'chevrons-up-down': IconChevronsUpDown, hash: IconHash,
   'file-plus': IconFilePlus, 'folder-plus': IconFolderPlus, 'pencil-line': IconPencilLine, 'trash-2': IconTrash2, 'undo-2': IconUndo2, lock: IconLock, 'wrap-text': IconWrapText, 'columns-2': IconColumns2,
   'arrow-up': IconArrowUp, 'arrow-down': IconArrowDown, download: IconDownload, 'rows-2': IconRows2, tag: IconTag, 'git-merge': IconGitMerge, 'square-check': IconSquareCheck, ellipsis: IconEllipsis, compass: IconCompass,
+  eye: IconEye, 'eye-off': IconEyeOff, 'pin-off': IconPinOff, layers: IconLayers,
 };
 
 export const pluginIcon = (name: PluginIconName): IconComponent => ICONS[name] ?? IconWrench;

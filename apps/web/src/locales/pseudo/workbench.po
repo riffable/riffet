@@ -199,6 +199,14 @@ msgstr ""
 msgid "Diff"
 msgstr ""
 
+#: src/plugins/CodeFile.tsx
+msgid "Drawable 视图"
+msgstr ""
+
+#: src/plugins/CodeFile.tsx
+msgid "HTML 预览"
+msgstr ""
+
 #: src/app/onboarding/Onboarding.tsx
 msgid "Riffet 调用服务器上安装的 CLI，装好任意一个即可"
 msgstr ""
@@ -406,6 +414,10 @@ msgstr ""
 
 #: src/app/plugins/PluginGrantDialog.tsx
 msgid "以你的身份运行本机命令"
+msgstr ""
+
+#: src/plugins/CodeFile.tsx
+msgid "以十六进制查看"
 msgstr ""
 
 #: src/app/onboarding/Onboarding.tsx
@@ -785,6 +797,10 @@ msgstr ""
 msgid "分支"
 msgstr ""
 
+#: src/plugins/CodeFile.tsx
+msgid "分栏"
+msgstr ""
+
 #: src/app/workbenchPalette.tsx
 #: src/app/workspace/PaneTabBar.tsx
 #: src/app/workspace/WorkspaceCanvas.tsx
@@ -885,6 +901,7 @@ msgstr ""
 #: src/app/DirectoryPicker.tsx
 #: src/app/plugins/PluginPageView.tsx
 #: src/main.tsx
+#: src/plugins/CodeFile.tsx
 msgid "刷新"
 msgstr ""
 
@@ -912,6 +929,10 @@ msgstr ""
 #: src/app/Sidebar.tsx
 #: src/app/tabs/TabBar.tsx
 msgid "加入标签栏"
+msgstr ""
+
+#: src/plugins/CodeFile.tsx
+msgid "十六进制"
 msgstr ""
 
 #. placeholder {0}: formatBytes(preview.memoryFileLimit)
@@ -1168,6 +1189,10 @@ msgstr ""
 
 #: src/app/onboarding/Onboarding.tsx
 msgid "在手机上接着看"
+msgstr ""
+
+#: src/plugins/CodeFile.tsx
+msgid "在新标签页打开"
 msgstr ""
 
 #: src/app/App.tsx
@@ -2881,6 +2906,10 @@ msgstr ""
 msgid "查看"
 msgstr ""
 
+#: src/plugins/CodeFile.tsx
+msgid "查看末尾"
+msgstr ""
+
 #: src/app/SessionInfo.tsx
 msgid "查看调用方"
 msgstr ""
@@ -3149,6 +3178,7 @@ msgid "源目录、设置和数据会保留"
 msgstr ""
 
 #: src/app/plugins/PluginMarket.tsx
+#: src/plugins/CodeFile.tsx
 msgid "源码"
 msgstr ""
 
@@ -3842,6 +3872,7 @@ msgstr ""
 #: src/app/plugins/PluginPageView.tsx
 #: src/app/plugins/PluginSharesBlock.tsx
 #: src/app/plugins/PluginsPage.tsx
+#: src/plugins/CodeFile.tsx
 msgid "返回"
 msgstr ""
 
@@ -4181,6 +4212,10 @@ msgstr ""
 
 #: src/app/use-project-actions.ts
 msgid "项目标签"
+msgstr ""
+
+#: src/plugins/CodeFile.tsx
+msgid "预览"
 msgstr ""
 
 #: src/app/plugins/PluginModelSourceProviders.tsx

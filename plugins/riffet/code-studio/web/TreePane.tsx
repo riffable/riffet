@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { usePluginHost, type FileIconKind } from '@riffet/plugin-web';
 import { cn } from './cn';
 import type { TreeNode, TreeRow } from './tree';
@@ -28,6 +28,19 @@ const isDimmed = (node: TreeNode): boolean => {
   return name.startsWith('.') || (node.kind !== 'file' && LOW_PRIORITY_DIRS.has(name));
 };
 
+function highlightMatch(text: string, needle: string): ReactNode {
+  if (!needle) return text;
+  const at = text.toLowerCase().indexOf(needle);
+  if (at < 0) return text;
+  return (
+    <>
+      {text.slice(0, at)}
+      <mark className="rounded-sm bg-accent-soft text-fg">{text.slice(at, at + needle.length)}</mark>
+      {text.slice(at + needle.length)}
+    </>
+  );
+}
+
 /**
  * Computes the active indent-guide span for the currently opened file's direct parent folder,
  * matching VS Code / Zed's active indent guide highlight.
@@ -55,13 +68,16 @@ function activeGuideSpan(rows: readonly TreeRow[], active: string | undefined): 
  * (and keeps its tab), Home/End and Page Up/Down jump. A single click opens a file in the preview tab, a
  * double click keeps it.
  */
-export function TreePane({ rows, active, dirty, focus, label, newFileLabel, onToggle, onOpen, onKeep, onMenu, onNewFile }: {
+export function TreePane({ rows, active, dirty, focus, filter, noMatchesLabel, label, newFileLabel, onToggle, onOpen, onKeep, onMenu, onNewFile }: {
   rows: readonly TreeRow[];
   active: string | undefined;
   /** Relative paths currently holding unsaved edits, shown as subtle accent dots in the tree. */
   dirty?: ReadonlySet<string>;
   /** A file to scroll to, again for each new token. */
   focus?: { path: string; token: number } | undefined;
+  /** Optional case-insensitive filter matched against expanded rows' label or path, keeping ancestors. */
+  filter?: string;
+  noMatchesLabel?: string;
   label: string;
   newFileLabel?: string;
   onToggle(node: TreeNode): void;
@@ -77,6 +93,24 @@ export function TreePane({ rows, active, dirty, focus, label, newFileLabel, onTo
   const scroller = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ top: 0, height: 600 });
   const [cursor, setCursor] = useState<string>();
+
+  const needle = filter?.trim().toLowerCase() ?? '';
+  const visibleRows = useMemo(() => {
+    if (!needle) return rows;
+    const keep = new Set<number>();
+    const ancestors: number[] = [];
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]!;
+      while (ancestors.length > 0 && rows[ancestors[ancestors.length - 1]!]!.depth >= row.depth) ancestors.pop();
+      const matched = row.node.label.toLowerCase().includes(needle) || (row.node.path?.toLowerCase().includes(needle) ?? false);
+      if (matched) {
+        for (const ancestor of ancestors) keep.add(ancestor);
+        keep.add(i);
+      }
+      ancestors.push(i);
+    }
+    return rows.filter((_, index) => keep.has(index));
+  }, [rows, needle]);
 
   useLayoutEffect(() => {
     const element = scroller.current;
@@ -99,41 +133,41 @@ export function TreePane({ rows, active, dirty, focus, label, newFileLabel, onTo
   const handled = useRef(0);
   useEffect(() => {
     if (!focus || handled.current === focus.token) return;
-    const index = rows.findIndex((row) => row.node.path === focus.path && row.leaf);
+    const index = visibleRows.findIndex((row) => row.node.path === focus.path && row.leaf);
     if (index < 0) return;
     handled.current = focus.token;
-    setCursor(rows[index]!.node.id);
+    setCursor(visibleRows[index]!.node.id);
     reveal(index, true);
-  }, [focus, rows]);
+  }, [focus, visibleRows]);
 
-  const guide = useMemo(() => activeGuideSpan(rows, active), [rows, active]);
+  const guide = useMemo(() => activeGuideSpan(visibleRows, active), [visibleRows, active]);
   const dirtyList = useMemo(() => (dirty && dirty.size ? [...dirty] : undefined), [dirty]);
 
-  const at = cursor === undefined ? -1 : rows.findIndex((row) => row.node.id === cursor);
+  const at = cursor === undefined ? -1 : visibleRows.findIndex((row) => row.node.id === cursor);
   const activate = (row: TreeRow, keep: boolean) => {
     if (!row.leaf) { onToggle(row.node); return; }
     if (row.node.path === undefined) return;
     if (keep) onKeep(row.node.path); else onOpen(row.node.path);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!rows.length || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (!visibleRows.length || event.metaKey || event.ctrlKey || event.altKey) return;
     const from = at < 0 ? 0 : at;
-    const row = rows[from]!;
+    const row = visibleRows[from]!;
     let to: number | undefined;
     switch (event.key) {
-      case 'ArrowDown': to = at < 0 ? 0 : Math.min(rows.length - 1, from + 1); break;
+      case 'ArrowDown': to = at < 0 ? 0 : Math.min(visibleRows.length - 1, from + 1); break;
       case 'ArrowUp': to = Math.max(0, from - 1); break;
       case 'Home': to = 0; break;
-      case 'End': to = rows.length - 1; break;
-      case 'PageDown': to = Math.min(rows.length - 1, from + PAGE); break;
+      case 'End': to = visibleRows.length - 1; break;
+      case 'PageDown': to = Math.min(visibleRows.length - 1, from + PAGE); break;
       case 'PageUp': to = Math.max(0, from - PAGE); break;
       case 'ArrowRight':
         if (!row.leaf && !row.open) onToggle(row.node);
-        else if (!row.leaf && rows[from + 1]?.depth === row.depth + 1) to = from + 1;
+        else if (!row.leaf && visibleRows[from + 1]?.depth === row.depth + 1) to = from + 1;
         break;
       case 'ArrowLeft':
         if (!row.leaf && row.open) onToggle(row.node);
-        else for (let index = from - 1; index >= 0; index--) if (rows[index]!.depth < row.depth) { to = index; break; }
+        else for (let index = from - 1; index >= 0; index--) if (visibleRows[index]!.depth < row.depth) { to = index; break; }
         break;
       case 'Enter': activate(row, true); break;
       case ' ': activate(row, false); break;
@@ -146,11 +180,11 @@ export function TreePane({ rows, active, dirty, focus, label, newFileLabel, onTo
       default: return;
     }
     event.preventDefault();
-    if (to !== undefined) { setCursor(rows[to]!.node.id); reveal(to); }
+    if (to !== undefined) { setCursor(visibleRows[to]!.node.id); reveal(to); }
   };
 
   const first = Math.max(0, Math.floor(view.top / ROW) - OVERSCAN);
-  const last = Math.min(rows.length, Math.ceil((view.top + view.height) / ROW) + OVERSCAN);
+  const last = Math.min(visibleRows.length, Math.ceil((view.top + view.height) / ROW) + OVERSCAN);
   const Chevron = ui.icon('chevron-right');
   const Plus = ui.icon('plus');
   const FileIcon = ui.FileIcon;
@@ -160,76 +194,80 @@ export function TreePane({ rows, active, dirty, focus, label, newFileLabel, onTo
       ref={scroller} role="tree" tabIndex={0} aria-label={label} aria-activedescendant={at >= 0 ? rowId(at) : undefined}
       onKeyDown={onKeyDown}
       onContextMenu={(event) => { event.preventDefault(); onMenu(undefined, { x: event.clientX, y: event.clientY }); }}
-      onFocus={() => { if (at < 0 && rows.length) setCursor((rows.find((row) => row.leaf && row.node.path === active) ?? rows[0]!).node.id); }}
+      onFocus={() => { if (at < 0 && visibleRows.length) setCursor((visibleRows.find((row) => row.leaf && row.node.path === active) ?? visibleRows[0]!).node.id); }}
       onScroll={(event) => { const top = event.currentTarget.scrollTop; setView((previous) => (previous.top === top ? previous : { ...previous, top })); }}
       className="group/tree min-h-0 flex-1 overflow-auto px-2 py-1.5 outline-none"
     >
-      {/* Normal-flow spacer (`paddingTop` instead of `position: absolute`) so visible rows expand `w-max`
-          and row selection fills (`bg-active`) cover the full width of long file names without clipping. */}
-      <div className="box-border w-max min-w-full" style={{ height: rows.length * ROW, paddingTop: first * ROW }}>
-        <div>
-          {rows.slice(first, last).map((row, offset) => {
-            const { node, depth, open, loading, leaf } = row;
-            const index = first + offset;
-            const selected = leaf && node.path === active;
-            const kind = iconKind(node);
-            const dimmed = !selected && isDimmed(node);
-            const isDirtyFile = Boolean(leaf && node.path && dirty?.has(node.path));
-            const hasDirtyChild = Boolean(!leaf && !open && node.path !== undefined && dirtyList?.some((path) => (node.path ? path.startsWith(`${node.path}/`) : true)));
-            const canQuickCreate = Boolean(onNewFile && !leaf && node.path !== undefined);
-            return (
-              <div
-                key={node.id} id={rowId(index)} role="treeitem" aria-level={depth + 1} aria-expanded={leaf ? undefined : open} aria-selected={selected}
-                onClick={() => { setCursor(node.id); activate(row, false); }}
-                onDoubleClick={() => { if (leaf && node.path !== undefined) onKeep(node.path); }}
-                onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); setCursor(node.id); onMenu(node, { x: event.clientX, y: event.clientY }); }}
-                style={{ paddingLeft: 6 + depth * INDENT, height: ROW }}
-                className={cn(
-                  'group/row relative flex cursor-default select-none items-center gap-1.5 whitespace-nowrap rounded-md pr-2 text-sm transition-colors',
-                  selected ? 'bg-active font-medium text-fg' : node.kind === 'module' ? 'font-medium text-fg hover:bg-hover' : dimmed ? 'text-fg-3 hover:bg-hover hover:text-fg-2' : 'text-fg-2 hover:bg-hover hover:text-fg',
-                  index === at && 'group-focus-visible/tree:ring-2 group-focus-visible/tree:ring-inset group-focus-visible/tree:ring-focus',
-                )}
-              >
-                {Array.from({ length: depth }, (_, level) => {
-                  const isActiveGuide = guide !== undefined && level === guide.depth && index >= guide.start && index <= guide.end;
-                  return (
-                    <span
-                      key={level}
-                      aria-hidden
-                      className={cn(
-                        'pointer-events-none absolute inset-y-0 w-px transition-opacity',
-                        isActiveGuide ? 'bg-line-strong opacity-100' : 'bg-line-soft opacity-0 group-hover/tree:opacity-100',
+      {needle && visibleRows.length === 0 ? (
+        <p className="px-2 py-2 text-xs text-fg-3">{noMatchesLabel ?? 'No matching files'}</p>
+      ) : (
+        /* Normal-flow spacer (`paddingTop` instead of `position: absolute`) so visible rows expand `w-max`
+           and row selection fills (`bg-active`) cover the full width of long file names without clipping. */
+        <div className="box-border w-max min-w-full" style={{ height: visibleRows.length * ROW, paddingTop: first * ROW }}>
+          <div>
+            {visibleRows.slice(first, last).map((row, offset) => {
+              const { node, depth, open, loading, leaf } = row;
+              const index = first + offset;
+              const selected = leaf && node.path === active;
+              const kind = iconKind(node);
+              const dimmed = !selected && isDimmed(node);
+              const isDirtyFile = Boolean(leaf && node.path && dirty?.has(node.path));
+              const hasDirtyChild = Boolean(!leaf && !open && node.path !== undefined && dirtyList?.some((path) => (node.path ? path.startsWith(`${node.path}/`) : true)));
+              const canQuickCreate = Boolean(onNewFile && !leaf && node.path !== undefined);
+              return (
+                <div
+                  key={node.id} id={rowId(index)} role="treeitem" aria-level={depth + 1} aria-expanded={leaf ? undefined : open} aria-selected={selected}
+                  onClick={() => { setCursor(node.id); activate(row, false); }}
+                  onDoubleClick={() => { if (leaf && node.path !== undefined) onKeep(node.path); }}
+                  onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); setCursor(node.id); onMenu(node, { x: event.clientX, y: event.clientY }); }}
+                  style={{ paddingLeft: 6 + depth * INDENT, height: ROW }}
+                  className={cn(
+                    'group/row relative flex cursor-default select-none items-center gap-1.5 whitespace-nowrap rounded-md pr-2 text-sm transition-colors',
+                    selected ? 'bg-active font-medium text-fg' : node.kind === 'module' ? 'font-medium text-fg hover:bg-hover' : dimmed ? 'text-fg-3 hover:bg-hover hover:text-fg-2' : 'text-fg-2 hover:bg-hover hover:text-fg',
+                    index === at && 'group-focus-visible/tree:ring-2 group-focus-visible/tree:ring-inset group-focus-visible/tree:ring-focus',
+                  )}
+                >
+                  {Array.from({ length: depth }, (_, level) => {
+                    const isActiveGuide = guide !== undefined && level === guide.depth && index >= guide.start && index <= guide.end;
+                    return (
+                      <span
+                        key={level}
+                        aria-hidden
+                        className={cn(
+                          'pointer-events-none absolute inset-y-0 w-px transition-opacity',
+                          isActiveGuide ? 'bg-line-strong opacity-100' : 'bg-line-soft opacity-0 group-hover/tree:opacity-100',
+                        )}
+                        style={{ left: 6 + level * INDENT + 6 }}
+                      />
+                    );
+                  })}
+                  {leaf ? <span className="w-3 shrink-0" /> : loading ? <ui.Spinner className="size-3 shrink-0" /> : <Chevron className={cn('size-3 shrink-0 text-fg-4 transition-transform group-hover/row:text-fg-2', open && 'rotate-90')} />}
+                  {FileIcon && <FileIcon name={node.label} directory={!leaf} open={open} kind={kind} />}
+                  <span className={cn(node.kind === 'section' && 'text-fg-2')}>{highlightMatch(node.label, needle)}</span>
+                  {node.hint && <span className="text-xs text-fg-4">{node.hint}</span>}
+                  {(isDirtyFile || hasDirtyChild || canQuickCreate) && (
+                    <span className="ml-auto flex shrink-0 items-center gap-1 pl-2">
+                      {canQuickCreate && (
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          aria-label={newFileLabel ?? 'New File'}
+                          onClick={(event) => { event.stopPropagation(); onNewFile!(node.path!); }}
+                          className="grid size-4 place-items-center rounded text-fg-4 opacity-0 hover:bg-active hover:text-fg group-hover/row:opacity-100 focus-visible:opacity-100"
+                        >
+                          <Plus className="size-3" />
+                        </button>
                       )}
-                      style={{ left: 6 + level * INDENT + 6 }}
-                    />
-                  );
-                })}
-                {leaf ? <span className="w-3 shrink-0" /> : loading ? <ui.Spinner className="size-3 shrink-0" /> : <Chevron className={cn('size-3 shrink-0 text-fg-4 transition-transform group-hover/row:text-fg-2', open && 'rotate-90')} />}
-                {FileIcon && <FileIcon name={node.label} directory={!leaf} open={open} kind={kind} />}
-                <span className={cn(node.kind === 'section' && 'text-fg-2')}>{node.label}</span>
-                {node.hint && <span className="text-xs text-fg-4">{node.hint}</span>}
-                {(isDirtyFile || hasDirtyChild || canQuickCreate) && (
-                  <span className="ml-auto flex shrink-0 items-center gap-1 pl-2">
-                    {canQuickCreate && (
-                      <button
-                        type="button"
-                        tabIndex={-1}
-                        aria-label={newFileLabel ?? 'New File'}
-                        onClick={(event) => { event.stopPropagation(); onNewFile!(node.path!); }}
-                        className="grid size-4 place-items-center rounded text-fg-4 opacity-0 hover:bg-active hover:text-fg group-hover/row:opacity-100 focus-visible:opacity-100"
-                      >
-                        <Plus className="size-3" />
-                      </button>
-                    )}
-                    {isDirtyFile && <span className="size-1.5 rounded-full bg-accent" />}
-                    {!isDirtyFile && hasDirtyChild && <span className="size-1.5 rounded-full bg-accent/50" />}
-                  </span>
-                )}
-              </div>
-            );
-          })}
+                      {isDirtyFile && <span className="size-1.5 rounded-full bg-accent" />}
+                      {!isDirtyFile && hasDirtyChild && <span className="size-1.5 rounded-full bg-accent/50" />}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

@@ -199,6 +199,14 @@ msgstr "Couldn't read Git status"
 msgid "Diff"
 msgstr "Diff"
 
+#: src/plugins/CodeFile.tsx
+msgid "Drawable 视图"
+msgstr "Drawable 视图"
+
+#: src/plugins/CodeFile.tsx
+msgid "HTML 预览"
+msgstr "HTML 预览"
+
 #: src/app/onboarding/Onboarding.tsx
 msgid "Riffet 调用服务器上安装的 CLI，装好任意一个即可"
 msgstr "Riffet 调用服务器上安装的 CLI，装好任意一个即可"
@@ -407,6 +415,10 @@ msgstr "以下内容不会导入："
 #: src/app/plugins/PluginGrantDialog.tsx
 msgid "以你的身份运行本机命令"
 msgstr "以你的身份运行本机命令"
+
+#: src/plugins/CodeFile.tsx
+msgid "以十六进制查看"
+msgstr "以十六进制查看"
 
 #: src/app/onboarding/Onboarding.tsx
 msgid "以后再说"
@@ -785,6 +797,10 @@ msgstr "分屏方向：跟随窗口"
 msgid "分支"
 msgstr "分支"
 
+#: src/plugins/CodeFile.tsx
+msgid "分栏"
+msgstr "分栏"
+
 #: src/app/workbenchPalette.tsx
 #: src/app/workspace/PaneTabBar.tsx
 #: src/app/workspace/WorkspaceCanvas.tsx
@@ -885,6 +901,7 @@ msgstr "删除这个会话？"
 #: src/app/DirectoryPicker.tsx
 #: src/app/plugins/PluginPageView.tsx
 #: src/main.tsx
+#: src/plugins/CodeFile.tsx
 msgid "刷新"
 msgstr "刷新"
 
@@ -913,6 +930,10 @@ msgstr "加入会话列表"
 #: src/app/tabs/TabBar.tsx
 msgid "加入标签栏"
 msgstr "加入标签栏"
+
+#: src/plugins/CodeFile.tsx
+msgid "十六进制"
+msgstr "十六进制"
 
 #. placeholder {0}: formatBytes(preview.memoryFileLimit)
 #: src/app/team/ExportMemberDialog.tsx
@@ -1169,6 +1190,10 @@ msgstr "在哪台服务器新建？"
 #: src/app/onboarding/Onboarding.tsx
 msgid "在手机上接着看"
 msgstr "在手机上接着看"
+
+#: src/plugins/CodeFile.tsx
+msgid "在新标签页打开"
+msgstr "在新标签页打开"
 
 #: src/app/App.tsx
 msgid "在服务器上运行 <0>riffet pair</0>，输入显示的配对码"
@@ -2881,6 +2906,10 @@ msgstr "来自 {0}"
 msgid "查看"
 msgstr "查看"
 
+#: src/plugins/CodeFile.tsx
+msgid "查看末尾"
+msgstr "查看末尾"
+
 #: src/app/SessionInfo.tsx
 msgid "查看调用方"
 msgstr "查看调用方"
@@ -3149,6 +3178,7 @@ msgid "源目录、设置和数据会保留"
 msgstr "源目录、设置和数据会保留"
 
 #: src/app/plugins/PluginMarket.tsx
+#: src/plugins/CodeFile.tsx
 msgid "源码"
 msgstr "源码"
 
@@ -3842,6 +3872,7 @@ msgstr "近期变更"
 #: src/app/plugins/PluginPageView.tsx
 #: src/app/plugins/PluginSharesBlock.tsx
 #: src/app/plugins/PluginsPage.tsx
+#: src/plugins/CodeFile.tsx
 msgid "返回"
 msgstr "返回"
 
@@ -4182,6 +4213,10 @@ msgstr "项目操作"
 #: src/app/use-project-actions.ts
 msgid "项目标签"
 msgstr "项目标签"
+
+#: src/plugins/CodeFile.tsx
+msgid "预览"
+msgstr "预览"
 
 #: src/app/plugins/PluginModelSourceProviders.tsx
 msgid "额度"

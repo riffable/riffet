@@ -130,14 +130,19 @@ export const editorSessions = {
     };
   },
   /** Saves just the state needed when returning to the tab. */
-  save(key: string, view: EditorView, fields: NonNullable<Parameters<EditorState['toJSON']>[0]>): void {
+  save(
+    key: string,
+    view: EditorView,
+    fields: NonNullable<Parameters<EditorState['toJSON']>[0]>,
+    scroll?: { scrollTop: number; scrollLeft: number },
+  ): void {
     if ((key.length + view.state.doc.length) * 2 > MAX_SESSION_BYTES) return;
     const serialized = JSON.stringify(view.state.toJSON(fields));
     touch(key, {
       serialized,
       bytes: (key.length + serialized.length) * 2,
-      scrollTop: view.scrollDOM.scrollTop,
-      scrollLeft: view.scrollDOM.scrollLeft,
+      scrollTop: scroll?.scrollTop ?? view.scrollDOM.scrollTop,
+      scrollLeft: scroll?.scrollLeft ?? view.scrollDOM.scrollLeft,
     });
   },
   /** Restores a cached session when its text still matches `expectedDoc`; drops stale entries. */

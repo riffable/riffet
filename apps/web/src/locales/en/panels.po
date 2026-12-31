@@ -458,6 +458,10 @@ msgstr "Git view"
 msgid "Has comments"
 msgstr "Has comments"
 
+#: src/app/panels/CodeInlineDiffPopover.tsx
+msgid "HEAD 中无对应行"
+msgstr "No corresponding lines in HEAD"
+
 #: src/app/panels/GitPanel.tsx
 msgid "History"
 msgstr "History"
@@ -1020,6 +1024,11 @@ msgstr "Save version"
 msgid "保留这处修改"
 msgstr "Keep this change"
 
+#: src/app/panels/CodeInlineDiffPopover.tsx
+msgctxt "git-hunk-kind"
+msgid "修改"
+msgstr "Modified"
+
 #: src/app/panels/PanelChrome.tsx
 msgid "停靠在下方"
 msgstr "Dock at the bottom"
@@ -1040,6 +1049,7 @@ msgstr "Whole word"
 msgid "全部"
 msgstr "All"
 
+#: src/app/panels/CodeInlineDiffPopover.tsx
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabs.tsx
 #: src/app/panels/PanelChrome.tsx
@@ -1082,6 +1092,7 @@ msgstr "Recent"
 msgid "最近查看"
 msgstr "Recent"
 
+#: src/app/panels/CodeInlineDiffPopover.tsx
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/useFileOperations.ts
 msgid "删除"
@@ -1151,6 +1162,10 @@ msgstr "Merge conflict"
 msgid "同一文件按连续段快照拆分归属"
 msgstr "Changes to the same file are attributed per contiguous snapshot"
 
+#: src/app/panels/CodeInlineDiffPopover.tsx
+msgid "回滚此块"
+msgstr "Revert hunk"
+
 #. placeholder {0}: terminal.cgroupOomKills
 #: src/app/panels/ContextPanel.tsx
 msgid "因内存不足终止进程 {0} 次"
@@ -1194,6 +1209,10 @@ msgstr "Copy"
 msgid "复制文件内容"
 msgstr "Copy file contents"
 
+#: src/app/panels/CodeInlineDiffPopover.tsx
+msgid "复制旧代码"
+msgstr "Copy old code"
+
 #: src/app/panels/FilesPanel.tsx
 msgid "复制相对路径"
 msgstr "Copy relative path"
@@ -1205,6 +1224,10 @@ msgstr "Copy absolute path"
 #: src/app/panels/FilesPanel.tsx
 msgid "复制路径"
 msgstr "Copy path"
+
+#: src/app/panels/DrawablePreview.tsx
+msgid "外部资源无法本地解析："
+msgstr "External resources could not be resolved locally:"
 
 #: src/app/panels/useFileOperations.ts
 msgid "它太大，删除后无法撤销。"
@@ -1299,6 +1322,10 @@ msgstr "Reference this line"
 #: src/app/panels/QuickOpen.tsx
 msgid "当前"
 msgstr "Current"
+
+#: src/app/panels/CodeView.tsx
+msgid "当前作用域"
+msgstr "Current scope"
 
 #: src/app/panels/ContextPanel.tsx
 msgid "录制中"
@@ -1446,6 +1473,10 @@ msgstr "Hide replace"
 msgid "收起比较"
 msgstr "Hide comparison"
 
+#: src/app/panels/DrawablePreview.tsx
+msgid "放大"
+msgstr "Zoom in"
+
 #: src/app/panels/useFileEditing.ts
 msgid "放弃修改"
 msgstr "Discard changes"
@@ -1503,6 +1534,7 @@ msgstr "File too large; showing only the first part"
 msgid "文件预览"
 msgstr "File preview"
 
+#: src/app/panels/CodeInlineDiffPopover.tsx
 #: src/app/panels/RevisionFile.tsx
 msgid "新增"
 msgstr "New"
@@ -1602,6 +1634,10 @@ msgstr "Could not go to the definition"
 msgid "无法重命名"
 msgstr "Couldn't rename"
 
+#: src/app/panels/DrawablePreview.tsx
+msgid "无法预览该 Drawable"
+msgstr "Cannot preview this drawable"
+
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
 msgid "显示源码"
@@ -1655,6 +1691,10 @@ msgstr "Unsaved edits are lost, and undoing the deletion doesn’t bring them ba
 msgid "未提交"
 msgstr "Not committed"
 
+#: src/app/panels/DrawablePreview.tsx
+msgid "未支持"
+msgstr "Unsupported"
+
 #. placeholder {0}: formatBytes(Math.min(size, FILE_BUDGET.tailBytes))
 #. placeholder {1}: formatBytes(size)
 #: src/app/panels/ByteViews.tsx
@@ -1685,6 +1725,10 @@ msgstr "Could not find usages"
 #: src/app/panels/FileTabView.tsx
 msgid "查看末尾"
 msgstr "View the end"
+
+#: src/app/panels/DrawablePreview.tsx
+msgid "棋盘格"
+msgstr "Checkerboard"
 
 #: src/app/panels/CodeSearchBar.tsx
 msgid "正则表达式"
@@ -1741,6 +1785,14 @@ msgstr "No views shown"
 msgid "没有这个文件的历史记录"
 msgstr "No history for this file"
 
+#: src/app/panels/DrawablePreview.tsx
+msgid "浅色"
+msgstr "Light"
+
+#: src/app/panels/DrawablePreview.tsx
+msgid "深色"
+msgstr "Dark"
+
 #: src/app/panels/FileHistoryDialog.tsx
 msgid "清空选择"
 msgstr "Clear selection"
@@ -1759,6 +1811,11 @@ msgstr "Source"
 msgid "版本"
 msgstr "Versions"
 
+#: src/app/panels/DrawablePreview.tsx
+msgctxt "drawable-selector-states"
+msgid "状态"
+msgstr "States"
+
 #: src/app/panels/CodeView.tsx
 msgid "用磁盘上的"
 msgstr "Use the disk version"
@@ -1767,6 +1824,10 @@ msgstr "Use the disk version"
 #: src/app/panels/FileTabView.tsx
 msgid "用磁盘上的版本"
 msgstr "Use the version on disk"
+
+#: src/app/panels/DrawablePreview.tsx
+msgid "视口 {vp}"
+msgstr "Viewport {vp}"
 
 #: src/app/panels/PanelStart.tsx
 msgid "视图设置"
@@ -1795,6 +1856,14 @@ msgstr "Stop editing"
 msgid "编辑"
 msgstr "Edit"
 
+#: src/app/panels/DrawablePreview.tsx
+msgid "缩小"
+msgstr "Zoom out"
+
+#: src/app/panels/DrawablePreview.tsx
+msgid "缩放比例"
+msgstr "Zoom"
+
 #: src/app/panels/RevisionFile.tsx
 msgid "缺少快照"
 msgstr "Missing snapshot"
@@ -1802,6 +1871,14 @@ msgstr "Missing snapshot"
 #: src/app/panels/FileHistoryDialog.tsx
 msgid "自动记录可能不完整，可手动保存版本。"
 msgstr "Automatic recording may miss changes. Save a version manually if needed."
+
+#: src/app/panels/DrawablePreview.tsx
+msgid "自适应"
+msgstr "Fit"
+
+#: src/app/panels/CodeInlineDiffPopover.tsx
+msgid "行内变更对比"
+msgstr "Inline change diff"
 
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
@@ -1917,3 +1994,7 @@ msgstr "Preview truncated"
 #: src/app/panels/FileHistoryDialog.tsx
 msgid "预览撤销"
 msgstr "Preview undo"
+
+#: src/app/panels/DrawablePreview.tsx
+msgid "预览背景"
+msgstr "Preview backdrop"

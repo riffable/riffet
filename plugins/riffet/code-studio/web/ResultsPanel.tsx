@@ -23,6 +23,14 @@ export interface Results {
   match?: { text: string; atColumn?: boolean; matchCase?: boolean; regex?: boolean };
 }
 
+/** One persisted or active search result session shown in the Find tool window's session tab bar. */
+export interface FindSession {
+  id: string;
+  pinned?: boolean;
+  results: Results;
+  query?: { kind: 'usages'; path: string; word: string } | { kind: 'text'; query: string };
+}
+
 type Item = { type: 'file'; path: string; count: number; open: boolean } | { type: 'line'; location: CodeLocation };
 
 const itemId = (index: number) => `studio-result-${index}`;
@@ -44,11 +52,14 @@ function lineText(location: CodeLocation, match: Results['match']): ReactNode {
 }
 
 /**
- * The find tool window: results grouped by file, the file's row then one row per line, as Studio's usages
- * view lists them. A click opens the place (in the preview tab); the arrows walk the lines and open each,
- * as the IDE's "navigate with single click" does; ← and → fold a file's lines.
+ * The find tool window: results grouped by file, with optional multi-session tabs and live inline filtering.
+ * A click opens the place (in the preview tab); the arrows walk the lines and open each, as the IDE's
+ * "navigate with single click" does; ← and → fold a file's lines.
  */
-export function ResultsPanel({ results, messages: m, frame, current, onOpen, onKeep, onMenu, onScope }: {
+export function ResultsPanel({
+  results, messages: m, frame, current, onOpen, onKeep, onMenu, onScope,
+  sessions, activeSessionId, onSelectSession, onCloseSession, onTogglePinSession,
+}: {
   results: Results;
   frame: WindowFrame;
   messages: Messages;
@@ -59,14 +70,39 @@ export function ResultsPanel({ results, messages: m, frame, current, onOpen, onK
   /** A row (a file's, or a line's) or the empty list was right-clicked; `groups` folds or unfolds every file. */
   onMenu(target: { path: string; location?: CodeLocation } | undefined, point: { x: number; y: number }, groups: { collapse(): void; expand(): void }): void;
   onScope?(scope: 'module' | 'project'): void;
+  sessions?: readonly FindSession[];
+  activeSessionId?: string;
+  onSelectSession?(id: string): void;
+  onCloseSession?(id: string): void;
+  onTogglePinSession?(id: string): void;
 }) {
   const { ui } = usePluginHost();
   const Chevron = ui.icon('chevron-right');
+  const Search = ui.icon('search');
+  const Pin = ui.icon('pin');
+  const X = ui.icon('x');
+
+  const activeSession = sessions?.length
+    ? sessions.find((session) => session.id === activeSessionId) ?? sessions[0]
+    : undefined;
+  const shown = activeSession?.results ?? results;
+  const sessionKey = activeSession?.id ?? shown.title;
+
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
-  useEffect(() => setClosed(new Set()), [results.title]);
+  const [filter, setFilter] = useState('');
+  useEffect(() => { setClosed(new Set()); setFilter(''); }, [sessionKey]);
+
+  const needle = filter.trim().toLowerCase();
+  const filteredLocations = useMemo(() => {
+    if (!needle) return shown.locations;
+    return shown.locations.filter((location) =>
+      location.path.toLowerCase().includes(needle) || location.text.toLowerCase().includes(needle),
+    );
+  }, [shown.locations, needle]);
+
   const items = useMemo(() => {
     const byPath = new Map<string, CodeLocation[]>();
-    for (const location of results.locations) {
+    for (const location of filteredLocations) {
       const list = byPath.get(location.path);
       if (list) list.push(location); else byPath.set(location.path, [location]);
     }
@@ -77,15 +113,17 @@ export function ResultsPanel({ results, messages: m, frame, current, onOpen, onK
       if (open) for (const location of lines) out.push({ type: 'line', location });
     }
     return out;
-  }, [results.locations, closed]);
-  const files = useMemo(() => new Set(results.locations.map((location) => location.path)).size, [results.locations]);
+  }, [filteredLocations, closed]);
+
+  const totalFiles = useMemo(() => new Set(shown.locations.map((location) => location.path)).size, [shown.locations]);
+  const filteredFiles = useMemo(() => new Set(filteredLocations.map((location) => location.path)).size, [filteredLocations]);
 
   const [cursor, setCursor] = useState(-1);
-  useEffect(() => setCursor(-1), [results.title]);
+  useEffect(() => setCursor(-1), [sessionKey, needle]);
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => { if (cursor >= 0) document.getElementById(itemId(cursor))?.scrollIntoView({ block: 'nearest' }); }, [cursor]);
 
-  const groups = { collapse: () => setClosed(new Set(results.locations.map((location) => location.path))), expand: () => setClosed(new Set()) };
+  const groups = { collapse: () => setClosed(new Set(filteredLocations.map((location) => location.path))), expand: () => setClosed(new Set()) };
   const menuAt = (event: { preventDefault(): void; stopPropagation(): void; clientX: number; clientY: number }, target: { path: string; location?: CodeLocation } | undefined) => {
     event.preventDefault();
     event.stopPropagation();
@@ -116,31 +154,118 @@ export function ResultsPanel({ results, messages: m, frame, current, onOpen, onK
     event.preventDefault();
   };
 
+  const countLabel = shown.loading
+    ? undefined
+    : needle
+      ? m.find.filteredIn(filteredLocations.length, shown.locations.length, filteredFiles)
+      : shown.locations.length > 0
+        ? m.resultsIn(shown.locations.length, totalFiles)
+        : !shown.error
+          ? m.noResults
+          : undefined;
+
   return (
-    <section aria-label={results.title} className="flex h-full min-h-0 flex-col">
+    <section aria-label={shown.title} className="flex h-full min-h-0 flex-col">
       <WindowHeader
         frame={frame} messages={m}
         title={(
           <>
-            <span className="min-w-0 truncate text-fg">{results.title}</span>
-            {!results.loading && results.locations.length > 0 && <span className="shrink-0 font-normal text-fg-3">{m.resultsIn(results.locations.length, files)}</span>}
-            {!results.loading && !results.locations.length && !results.error && <span className="shrink-0 font-normal text-fg-3">{m.noResults}</span>}
-            {results.loading && <ui.Spinner className="size-3" />}
+            <span className="min-w-0 truncate text-fg">{shown.title}</span>
+            {countLabel && <span className="shrink-0 font-normal text-fg-3">{countLabel}</span>}
+            {shown.loading && <ui.Spinner className="size-3" />}
           </>
         )}
       >
-        {results.scope && onScope && ui.Segmented && (
-          <ui.Segmented size="xs" value={results.scope} ariaLabel={m.scope.project} onChange={(value) => onScope(value as 'module' | 'project')} options={[{ value: 'module', label: m.scope.module }, { value: 'project', label: m.scope.project }]} />
+        <label className="flex h-6 min-w-0 max-w-48 flex-1 items-center gap-1 rounded-sm bg-subtle px-1.5 text-fg-3 focus-within:ring-2 focus-within:ring-focus">
+          <Search className="size-3 shrink-0" />
+          <input
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+            onKeyDown={(event) => { if (event.key === 'Escape' && filter) { event.stopPropagation(); setFilter(''); } }}
+            placeholder={m.find.filter}
+            aria-label={m.find.filter}
+            className="min-w-0 flex-1 bg-transparent text-xs text-fg outline-none placeholder:text-fg-4"
+          />
+          {filter && (
+            <button
+              type="button"
+              aria-label={m.find.clearFilter}
+              onClick={() => setFilter('')}
+              className="grid size-4 shrink-0 place-items-center rounded text-fg-4 hover:bg-hover hover:text-fg"
+            >
+              <X className="size-3" />
+            </button>
+          )}
+        </label>
+        {shown.scope && onScope && ui.Segmented && (
+          <ui.Segmented size="xs" value={shown.scope} ariaLabel={m.scope.project} onChange={(value) => onScope(value as 'module' | 'project')} options={[{ value: 'module', label: m.scope.module }, { value: 'project', label: m.scope.project }]} />
         )}
       </WindowHeader>
+
+      {sessions && sessions.length > 1 && (
+        <div role="tablist" aria-label={m.tools.find} className="flex h-7 shrink-0 items-stretch gap-0.5 overflow-x-auto edge-b bg-sidebar px-1.5 scrollbar-none">
+          {sessions.map((session) => {
+            const selected = session.id === activeSession?.id;
+            return (
+              <div
+                key={session.id}
+                role="tab"
+                aria-selected={selected}
+                tabIndex={selected ? 0 : -1}
+                onClick={() => onSelectSession?.(session.id)}
+                onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelectSession?.(session.id); } }}
+                className={cn(
+                  'group/session flex max-w-52 shrink-0 cursor-default select-none items-center gap-1.5 rounded-t px-2 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus',
+                  selected ? 'bg-active font-medium text-fg' : 'text-fg-3 hover:bg-hover hover:text-fg',
+                )}
+              >
+                <span className="truncate">{session.results.title}</span>
+                {session.results.loading
+                  ? <ui.Spinner className="size-3 shrink-0" />
+                  : <span className="shrink-0 text-2xs tabular-nums text-fg-4">{session.results.locations.length}</span>}
+                {onTogglePinSession && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label={session.pinned ? m.find.unpin : m.find.pin}
+                    aria-pressed={Boolean(session.pinned)}
+                    onClick={(event) => { event.stopPropagation(); onTogglePinSession(session.id); }}
+                    className={cn(
+                      'grid size-4 shrink-0 place-items-center rounded hover:bg-hover hover:text-fg',
+                      session.pinned ? 'text-accent' : 'text-fg-4 opacity-0 group-hover/session:opacity-100 focus-visible:opacity-100',
+                    )}
+                  >
+                    <Pin className="size-3" />
+                  </button>
+                )}
+                {onCloseSession && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label={m.find.closeTab}
+                    onClick={(event) => { event.stopPropagation(); onCloseSession(session.id); }}
+                    className="grid size-4 shrink-0 place-items-center rounded text-fg-4 opacity-0 hover:bg-hover hover:text-fg group-hover/session:opacity-100 focus-visible:opacity-100"
+                  >
+                    <X className="size-3" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       <div
-        ref={list} role="tree" tabIndex={0} aria-label={results.title} aria-activedescendant={cursor >= 0 ? itemId(cursor) : undefined} onKeyDown={onKeyDown}
+        ref={list} role="tree" tabIndex={0} aria-label={shown.title} aria-activedescendant={cursor >= 0 ? itemId(cursor) : undefined} onKeyDown={onKeyDown}
         onFocus={() => { if (cursor < 0) { const first = items.findIndex((item) => item.type === 'line'); if (first >= 0) setCursor(first); } }}
         onContextMenu={(event) => menuAt(event, undefined)}
         className="group/results min-h-0 flex-1 overflow-auto px-1.5 py-1 text-sm outline-none"
       >
-        {results.error && <p className="px-2 py-2 text-xs text-danger" role="alert">{results.error}</p>}
-        {!results.loading && !results.complete && results.locations.length > 0 && <p className="px-2 py-1 text-xs text-fg-3">{m.incomplete}</p>}
+        {shown.error && <p className="px-2 py-2 text-xs text-danger" role="alert">{shown.error}</p>}
+        {!shown.loading && !shown.complete && shown.locations.length > 0 && <p className="px-2 py-1 text-xs text-fg-3">{m.incomplete}</p>}
+        {needle && !filteredLocations.length && shown.locations.length > 0 && (
+          <p className="px-2 py-2 text-xs text-fg-3">{m.noMatches}</p>
+        )}
         {items.map((item, index) => {
           const focused = index === cursor && 'group-focus-visible/results:ring-2 group-focus-visible/results:ring-inset group-focus-visible/results:ring-focus';
           if (item.type === 'file') {
@@ -170,7 +295,7 @@ export function ResultsPanel({ results, messages: m, frame, current, onOpen, onK
               className={cn('flex h-6 cursor-default select-none items-center gap-3 rounded pl-7 pr-2 hover:bg-hover', (here || index === cursor) && 'bg-active', focused)}
             >
               <span className="w-10 shrink-0 text-right font-mono text-2xs tabular-nums text-fg-4">{location.line}</span>
-              <span className="min-w-0 truncate whitespace-pre font-mono text-xs text-fg-2">{lineText(location, results.match)}</span>
+              <span className="min-w-0 truncate whitespace-pre font-mono text-xs text-fg-2">{lineText(location, shown.match)}</span>
             </div>
           );
         })}
