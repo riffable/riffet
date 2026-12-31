@@ -400,13 +400,23 @@ final class Workbench {
     func jumpTo(pos: Int64) { store.jumpTo(pos: pos) }
     func jumpToLatest() { store.jumpToLatest() }
     func open(_ session: Session) { store.select(session: session) }
-    func open(sessionID: String) async {
-        if let session = listedSession(sessionID) { open(session); return }
-        if let selected, selected.id == sessionID { open(selected); return }
-        await perform {
+    @discardableResult
+    func open(sessionID: String) async -> Bool {
+        if let session = listedSession(sessionID) { open(session); return true }
+        if let selected, selected.id == sessionID { open(selected); return true }
+        do {
             let target = store.serverOf(objectId: sessionID) ?? ""
-            guard let session = try await apiForServer(target)?.session(id: sessionID) else { throw ClientFailure(String(localized: "会话不存在或已移除", bundle: .riffet)) }
+            guard let session = try await apiForServer(target)?.session(id: sessionID) else {
+                throw ClientFailure(String(localized: "会话不存在或已移除", bundle: .riffet))
+            }
             open(session)
+            error = nil
+            return true
+        } catch is CancellationError {
+            return false
+        } catch {
+            self.error = error.riffetMessage
+            return false
         }
     }
     private var runtimeActionPendingSession: String?

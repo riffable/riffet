@@ -47,12 +47,19 @@ final class AppModel {
         host.onConnectionRebuilt = { [weak self] store, baseUrl in
             Task { @MainActor in
                 guard let self, let url = URL(string: baseUrl) else { return }
-                let selected = self.workbench?.selected?.id
+                let selected = self.workbench?.selected?.id ?? self.workbench?.visibleSessionID
                 self.install(store: store, url: url)
                 if let selected {
-                    try? await Task.sleep(nanoseconds: 300_000_000)
-                    guard self.workbench?.store === store else { return }
-                    await self.workbench?.open(sessionID: selected)
+                    // The first list read and the tunnel's first successful route check can both still
+                    // be in flight here. Retry the session fetch briefly instead of losing the page.
+                    for attempt in 0..<8 {
+                        try? await Task.sleep(nanoseconds: attempt == 0 ? 300_000_000 : 700_000_000)
+                        guard self.workbench?.store === store else { return }
+                        if self.workbench?.selected?.id == selected { return }
+                        if let current = self.workbench?.selected?.id, current != selected { return }
+                        let opened = await self.workbench?.open(sessionID: selected)
+                        if opened == true { return }
+                    }
                 }
             }
         }
