@@ -252,12 +252,13 @@ struct WorkbenchPanel: View {
             nowMillis: Int64(Date().timeIntervalSince1970 * 1000)
         )
         let preview = snapshot.preview(limit: 4)
+        let hasUrgentAction = snapshot.actionItems.contains { !($0 is InboxEntry_ReviewSession) }
         Section {
             NavigationLink(value: Page.inbox) {
                 row(
                     String(localized: "收件箱", bundle: .riffet),
                     value: snapshot.pendingCount > 0 ? (snapshot.pendingCount > 99 ? "99+" : Int(snapshot.pendingCount).formatted()) : nil,
-                    tone: snapshot.actionCount > 0 ? palette.warning : (snapshot.pendingCount > 0 ? palette.accent : nil)
+                    tone: hasUrgentAction ? palette.warning : nil
                 ) { icon("tray") }
             }
             ForEach(preview, id: \.key) { entry in
@@ -288,7 +289,7 @@ struct WorkbenchPanel: View {
             }.buttonStyle(.plain)
         } else if let review = entry as? InboxEntry_ReviewSession {
             Button { dismiss(); after(.session(review.entry.session.id, false)) } label: {
-                row(review.entry.session.shownTitle, value: String(localized: "待验收", bundle: .riffet), tone: palette.accent) {
+                row(review.entry.session.shownTitle, value: String(localized: "待验收", bundle: .riffet)) {
                     previewMark(workbench: workbench, member: review.entry.member, agent: review.entry.session.agent, symbol: "checkmark.circle")
                 }
             }.buttonStyle(.plain)

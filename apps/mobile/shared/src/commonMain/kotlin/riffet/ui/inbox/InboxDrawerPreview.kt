@@ -70,6 +70,9 @@ internal fun InboxDrawerPreview(
     val page = LocalRiffetSurfaces.current.card
     val now = rememberTickingNow(active = active, intervalMillis = 60_000L)
     val preview = remember(snapshot) { snapshot.preview(limit = 4) }
+    val hasUrgentAction = remember(snapshot.actionItems) {
+        snapshot.actionItems.any { it !is InboxEntry.ReviewSession }
+    }
 
     PaneSection {
         PaneRow(
@@ -78,8 +81,8 @@ internal fun InboxDrawerPreview(
             trailing = if (snapshot.pendingCount > 0) ({
                 DrawerValue(
                     text = if (snapshot.pendingCount > 99) "99+" else snapshot.pendingCount.toString(),
-                    color = if (snapshot.actionCount > 0) colors.warning else colors.accent,
-                    strong = true,
+                    color = if (hasUrgentAction) colors.warning else colors.fg3,
+                    strong = hasUrgentAction,
                 )
             }) else null,
             chevron = true,

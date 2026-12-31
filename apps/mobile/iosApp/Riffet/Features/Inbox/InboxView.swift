@@ -270,14 +270,14 @@ struct InboxView: View {
                 primary: review.entry.session.shownTitle,
                 timestamp: SidebarModelKt.activityAt(session: review.entry.session),
                 badgeWord: String(localized: "待验收", bundle: .riffet),
-                badgeColor: palette.accent,
+                badgeColor: palette.fg3,
                 secondary: meta,
                 preview: nil,
                 unread: true,
                 showDot: false,
                 action: { onOpenSession(review.entry.session.id, false) }
             ) {
-                sourceMark(member: review.entry.member, agent: review.entry.session.agent, fallbackSymbol: "checkmark.circle", fallbackTint: palette.accent)
+                sourceMark(member: review.entry.member, agent: review.entry.session.agent, fallbackSymbol: "checkmark.circle", fallbackTint: palette.fg3)
             }
         }
     }
