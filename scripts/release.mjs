@@ -168,9 +168,11 @@ function prepare(version) {
   const current = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')).version;
   const tags = releaseTags();
   if (tags.includes(version)) fail(`v${version} already exists`);
-  const newest = [...tags, current].sort(compare).at(-1);
-  // A patch of an older line (release/X.Y) may be lower than main's newest version, but not lower than its own line.
-  if (branch === 'main' && compare(version, newest) <= 0) fail(`${version} is not newer than ${newest}`);
+  const newestTag = releaseTags().sort(compare).at(-1);
+  // The version may already have been bumped on main before release preparation. It must not be
+  // older than package.json's current version or an existing tag.
+  if (branch === 'main' && compare(version, current) < 0) fail(`${version} is older than ${current}`);
+  if (newestTag && compare(version, newestTag) < 0) fail(`${version} is older than tag ${newestTag}`);
   if (target.beta !== null && tags.includes(core(version))) fail(`${core(version)} is already released; a beta must precede it`);
 
   notesFor(version, undefined, true);
