@@ -74,7 +74,7 @@ internal fun UploadRow(batch: UploadBatch) {
 }
 
 // design-rules: allow §5.1 specifies 64dp draft image tile
-private val ComposerImageTileSize = 64.dp
+internal val ComposerImageTileSize = 64.dp
 // design-rules: allow §5.2 caps draft file rail to two card rows (96dp)
 private val ComposerFileRailMaxHeight = 96.dp
 

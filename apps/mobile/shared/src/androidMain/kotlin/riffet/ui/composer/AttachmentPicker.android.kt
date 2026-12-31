@@ -27,8 +27,8 @@ import riffet.shared.AppLanguages
 import riffet.shared.RiffetAndroid
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
-import riffet.ui.design.LocalInterfaceStyle
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -50,8 +50,7 @@ actual fun rememberAttachmentPicker(onError: (String) -> Unit, onPicked: (List<P
 
 @Composable
 internal actual fun rememberChatPicker(onError: (String) -> Unit, onPicked: (List<ChatPick>) -> Unit): AttachmentPicker {
-    val chipSize = LocalInterfaceStyle.current.metrics.iconSize
-    val edge = with(LocalDensity.current) { chipSize.roundToPx().coerceAtLeast(1) }
+    val edge = with(LocalDensity.current) { ComposerImageTileSize.roundToPx().coerceAtLeast(1) }
     return rememberPicker(onError, onPicked, ActivityResultContracts.PickVisualMedia.ImageAndVideo) { context, uri ->
         chatPick(context, uri, edge)
     }
@@ -254,6 +253,20 @@ private fun downscaleImage(raw: ByteArray, mimeType: String, thumbnailEdge: Int?
             true,
         )
     }
+    fun fitThumbnail(edge: Int): Bitmap {
+        // The composer tile is a square with ContentScale.Crop, so size by the short edge (capped on
+        // the long edge for extreme panoramas/scrolling screenshots) to avoid upscaling tall images.
+        val shortEdge = min(decoded.width, decoded.height)
+        if (shortEdge <= edge) return decoded
+        val ratio = minOf(edge.toFloat() / shortEdge, (edge * 4).toFloat() / longEdge)
+        if (ratio >= 1f) return decoded
+        return Bitmap.createScaledBitmap(
+            decoded,
+            (decoded.width * ratio).roundToInt().coerceAtLeast(1),
+            (decoded.height * ratio).roundToInt().coerceAtLeast(1),
+            true,
+        )
+    }
     val scaled = fit(MAX_UPLOAD_EDGE)
 
     val output = ByteArrayOutputStream()
@@ -266,8 +279,8 @@ private fun downscaleImage(raw: ByteArray, mimeType: String, thumbnailEdge: Int?
         mimeType = if (format == Bitmap.CompressFormat.PNG) "image/png" else "image/jpeg",
         width = scaled.width,
         height = scaled.height,
-        // Only the small composer chip uses these pixels. Keep a batch of thumbnails bounded.
-        thumbnail = thumbnailEdge?.let { fit(it).asImageBitmap() },
+        // Match the 64dp square composer tile at native pixel density while keeping batches bounded.
+        thumbnail = thumbnailEdge?.let { fitThumbnail(it).asImageBitmap() },
     )
 }
 
@@ -277,5 +290,6 @@ actual suspend fun readClipboardAttachments(): List<PickedAttachment> {
     val clip = clipboard.primaryClip ?: return emptyList()
     val uris = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }.distinct()
     require(uris.size <= MAX_ATTACHMENTS_PER_MESSAGE) { AppLanguages.localize(context).getString(R.string.host_attachment_batch_limit, MAX_ATTACHMENTS_PER_MESSAGE) }
-    return withContext(Dispatchers.IO) { uris.map { readPickedAttachment(context, it) } }
+    val thumbnailEdge = (ComposerImageTileSize.value * context.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
+    return withContext(Dispatchers.IO) { uris.map { readPickedAttachment(context, it, thumbnailEdge = thumbnailEdge) } }
 }
