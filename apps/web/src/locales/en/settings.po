@@ -69,6 +69,12 @@ msgstr "{0} · No release version recorded"
 msgid "{0} {1}"
 msgstr "{0} {1}"
 
+#. placeholder {0}: onlineCount + 1
+#. placeholder {1}: sortedLinks.length + 1
+#: src/app/settings/LinksSection.tsx
+msgid "{0} / {1} 在线"
+msgstr "{0} / {1} online"
+
 #. placeholder {0}: kindLabel(KIND_META[item.kind].label)
 #. placeholder {1}: item.count
 #: src/app/settings/ServiceStatusSection.tsx
@@ -84,6 +90,11 @@ msgstr "{0} CLI login"
 #: src/app/settings/ProviderModelList.tsx
 msgid "{0} 上下文长度"
 msgstr "{0} context length"
+
+#. placeholder {0}: link.name
+#: src/app/settings/links/MachineOverview.tsx
+msgid "{0} 不能经互联读取或操作本机"
+msgstr "{0} cannot read or operate this server over the link"
 
 #. placeholder {0}: counts.get(rule.id) ?? 0
 #: src/app/settings/TitleRulesSection.tsx
@@ -130,7 +141,7 @@ msgid "{0} 后停止"
 msgstr "Stops in {0}"
 
 #. placeholder {0}: link?.name
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "{0} 在本机的操作"
 msgstr "Activity from {0} on this server"
 
@@ -141,14 +152,24 @@ msgid "{0} 小时"
 msgstr "{0, plural, one {# hour} other {# hours}}"
 
 #. placeholder {0}: link.name
-#: src/app/settings/LinksSection.tsx
-msgid "{0} 已断开互联"
-msgstr "{0} ended the link"
+#: src/app/settings/links/MachineOverview.tsx
+msgid "{0} 尚未允许本机访问，开启后可查看实时状态与发起会话。"
+msgstr "{0} does not allow access from this server yet. Enable inbound access there to view live status and start sessions."
 
 #. placeholder {0}: link.name
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/MachineOverview.tsx
+msgid "{0} 已断开与本机的互联，不再自动重连。可在右上角菜单中移除此记录。"
+msgstr "{0} ended the link and will not reconnect. Remove this entry from the menu in the top right."
+
+#. placeholder {0}: link.name
+#: src/app/settings/links/MachineOverview.tsx
 msgid "{0} 操作本机"
 msgstr "{0} can operate this server"
+
+#. placeholder {0}: link.name
+#: src/app/settings/links/MachineOverview.tsx
+msgid "{0} 操作本机的权限级别"
+msgstr "Permission level for {0} on this server"
 
 #. placeholder {0}: settings.titleRules.length
 #: src/app/settings/AuxiliaryModelsSection.tsx
@@ -164,6 +185,14 @@ msgstr "{0} active"
 #: src/app/settings/channels/RulesFields.tsx
 msgid "{0} 条路由"
 msgstr "{0} routes"
+
+#. placeholder {0}: host.cpuCount
+#. placeholder {0}: remote.platform.cpus
+#. placeholder {1}: formatBytes(host.totalMemBytes)
+#. placeholder {1}: formatGiBText(remote.platform.memoryGiB)
+#: src/app/settings/links/MachineOverview.tsx
+msgid "{0} 核 · {1}"
+msgstr "{0} cores · {1}"
 
 #. placeholder {0}: endpoint?.name
 #: src/app/settings/WebhooksSection.tsx
@@ -291,7 +320,9 @@ msgstr "**Web first reaches the most users with the fewest people.** One codebas
 msgid "/ {0} 存活"
 msgstr "/ {0} alive"
 
+#. placeholder {0}: host!.cpuCount
 #. placeholder {0}: host.cpuCount
+#: src/app/settings/links/MachineOverview.tsx
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "/ {0} 核"
 msgstr "/ {0} cores"
@@ -494,6 +525,10 @@ msgstr "Codex has 8% of this week's quota left."
 msgid "confirm · form · content · workspace。"
 msgstr "confirm · form · content · workspace."
 
+#: src/app/settings/links/MachineOverview.tsx
+msgid "CPU / 内存"
+msgstr "CPU / Memory"
+
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "CPU 与内存"
 msgstr "CPU and memory"
@@ -594,6 +629,20 @@ msgstr "px, scales with \"Text size\""
 msgid "QuickInput：组合框，Escape 关闭浮层"
 msgstr "QuickInput: a combobox; Escape closes the overlay"
 
+#: src/app/settings/links/MachineOverview.tsx
+msgid "Riffet {peerVersion} · 升级后可查看实时负载与趋势"
+msgstr "Riffet {peerVersion} · Update for live load and trends"
+
+#: src/app/settings/links/MachineOverview.tsx
+msgid "Riffet {peerVersion} 暂不支持远端状态，升级后显示"
+msgstr "Riffet {peerVersion} does not support remote status yet; update to view"
+
+#. placeholder {0}: formatCpu(proc!.cpuPercent)
+#. placeholder {1}: formatLoad(host!.loadAvg[1])
+#: src/app/settings/links/MachineOverview.tsx
+msgid "Riffet CPU {0} · 5m {1}"
+msgstr "Riffet CPU {0} · 5m {1}"
+
 #. placeholder {0}: cliVersion.testedThrough
 #: src/app/settings/AgentSettingsSection.tsx
 msgid "Riffet 只验证到 {0}，会话异常时可先改用这个版本"
@@ -655,7 +704,7 @@ msgstr "Shell profiles"
 msgid "Snackbar 在底栏上方显示 5 秒，继续操作时收起。撤销保留 8 秒"
 msgstr "Snackbars appear above the bottom bar for 5 seconds or until you interact. Undo stays for 8 seconds."
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "SSH 目标"
 msgstr "SSH destination"
 
@@ -855,6 +904,11 @@ msgstr "Upper layers refer to names in lower ones; lower layers know nothing of 
 msgid "上报"
 msgstr "Reported"
 
+#. placeholder {0}: timeAgo(link.lastConnectedAt)
+#: src/app/settings/links/MachineOverview.tsx
+msgid "上次在线 {0}"
+msgstr "Last online {0}"
+
 #. placeholder {0}: timeAgo(last.at)
 #. placeholder {1}: formatBytes(last.beforeBytes)
 #. placeholder {2}: formatBytes(last.afterBytes)
@@ -992,6 +1046,10 @@ msgstr "Can't be empty"
 msgid "不能包含控制字符"
 msgstr "Can't contain control characters"
 
+#: src/app/settings/links/MachineOverview.tsx
+msgid "不能读取或操作本机"
+msgstr "Cannot read or operate this server"
+
 #: src/app/settings/QuickChatSection.tsx
 msgid "不设置"
 msgstr "Not set"
@@ -1017,7 +1075,7 @@ msgid "不需要处理的状态。"
 msgstr "A status that needs no action."
 
 #. placeholder {0}: link.name
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/MachineOverview.tsx
 msgid "与 {0} 上显示的相同才可信"
 msgstr "Trust the link only if {0} shows the same code"
 
@@ -1201,6 +1259,10 @@ msgstr "The primary action names the action itself; destructive actions use the 
 msgid "主操作在最右；不可逆的确认里 Return 落在取消上"
 msgstr "The primary action sits at the far right; in irreversible confirmations Return lands on Cancel"
 
+#: src/app/settings/links/MachineOverview.tsx
+msgid "主机内存"
+msgstr "Host memory"
+
 #. placeholder {0}: formatBytes(usedMem)
 #. placeholder {1}: formatBytes(host.totalMemBytes)
 #: src/app/settings/ServiceStatusSection.tsx
@@ -1255,6 +1317,10 @@ msgstr "Events"
 msgid "事件名"
 msgstr "Event name"
 
+#: src/app/settings/links/MachineOverview.tsx
+msgid "事件循环"
+msgstr "Event loop"
+
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "事件循环延迟"
 msgstr "Event loop latency"
@@ -1272,9 +1338,13 @@ msgid "二维码"
 msgstr "QR code"
 
 #: src/app/settings/BrowserLink.tsx
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "互联"
 msgstr "Server links"
+
+#: src/app/settings/LinksSection.tsx
+msgid "互联其他开发机或 Mac 后，可在这里统一查看状态并直接发起会话或终端。"
+msgstr "Link another devbox or Mac to inspect status and launch sessions or terminals from one place."
 
 #: src/app/settings/RuleConditionFields.tsx
 msgid "互联的服务器"
@@ -1347,6 +1417,10 @@ msgstr "Saved only on this server"
 msgid "仅保存在这台设备"
 msgstr "Saved on this device only"
 
+#: src/app/settings/links/MachineOverview.tsx
+msgid "仅允许查看本机状态、目录、文件与会话"
+msgstr "Read-only access to status, directories, files, and sessions"
+
 #: src/app/settings/ConversationRulesSection.tsx
 msgid "仅团队成员"
 msgstr "Team members only"
@@ -1360,15 +1434,15 @@ msgstr "Read-only for team members, up to {0} characters; configure cross-agent 
 msgid "仅图标"
 msgstr "Icon only"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "仅在本机显示，方便区分多台机器"
 msgstr "Shown only on this server to tell machines apart"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "仅在本机生效，重连后不会被覆盖"
 msgstr "Applies only on this server and is kept across reconnects"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "仅在远端非交互 shell 找不到 riffet 时填写"
 msgstr "Only needed when riffet is not on the remote non-interactive shell PATH"
 
@@ -1669,7 +1743,7 @@ msgstr "Use the source's default address"
 msgid "例"
 msgstr "Example"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "例如：iOS 构建机"
 msgstr "e.g. iOS build Mac"
 
@@ -1677,7 +1751,7 @@ msgstr "e.g. iOS build Mac"
 msgid "例如：汇报阶段性进展"
 msgstr "e.g. Share progress updates"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "例如在 Mac 上运行并开启此项后，就能在 devbox 的网页里选择 Mac 目录；远端被控制时也会波及本机"
 msgstr "For example, running on a Mac with this on lets devbox's web app pick Mac folders; anyone who controls the remote machine can also operate this one"
 
@@ -1778,7 +1852,8 @@ msgstr "The side panel's tabs. The close button shows on the selected tab and on
 #: src/app/settings/BackendProfilesSection.tsx
 #: src/app/settings/channels/AddBotDialog.tsx
 #: src/app/settings/ConversationRulesSection.tsx
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
+#: src/app/settings/links/MachineOverview.tsx
 #: src/app/settings/PreferencesSections.tsx
 #: src/app/settings/PushKeySection.tsx
 #: src/app/settings/ThemeEditor.tsx
@@ -1880,13 +1955,13 @@ msgstr "Fix the focus order in settings"
 msgid "修复首帧跳变"
 msgstr "Fix the first-frame jump"
 
-#: src/app/settings/LinksSection.tsx
-msgid "修改"
-msgstr "Change"
-
 #: src/app/design/overview/Opening.tsx
 msgid "修改 3 个文件"
 msgstr "Editing 3 files"
+
+#: src/app/settings/links/MachineOverview.tsx
+msgid "修改本机名称"
+msgstr "Rename this server"
 
 #: src/app/settings/channels/AddBotDialog.tsx
 #: src/app/settings/channels/BotDetail.tsx
@@ -1948,12 +2023,7 @@ msgid "允许"
 msgstr "Allow"
 
 #. placeholder {0}: link.name
-#: src/app/settings/LinksSection.tsx
-msgid "允许 {0} 操作本机"
-msgstr "Allow {0} to operate this server"
-
-#. placeholder {0}: link.name
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/MachineOverview.tsx
 msgid "允许 {0} 自动登录本机网页"
 msgstr "Allow {0} to sign in to this web app automatically"
 
@@ -1981,12 +2051,21 @@ msgstr "Allow the other server to operate this one"
 msgid "允许对话"
 msgstr "Allow chat"
 
+#: src/app/settings/links/MachineOverview.tsx
+msgid "允许新建会话与对话，不能运行终端或改文件"
+msgstr "Can start sessions and chat, but cannot run terminals or edit files"
+
 #: src/app/settings/DevicesSection.tsx
 #: src/app/settings/SecurityLog.tsx
 msgid "允许未加密连接对话"
 msgstr "Allow chat over unencrypted connections"
 
-#: src/app/settings/LinksSection.tsx
+#. placeholder {0}: link.name
+#: src/app/settings/links/MachineOverview.tsx
+msgid "允许目录、会话、终端与远程命令；{0} 被他人控制时也会波及本机"
+msgstr "Allows directories, sessions, terminals, and remote commands; if {0} is compromised, this server is exposed too"
+
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "允许远端操作发起命令的机器"
 msgstr "Let the remote server operate the machine running this command"
 
@@ -2165,6 +2244,12 @@ msgstr "All roles"
 msgid "全部项目"
 msgstr "All projects"
 
+#. placeholder {0}: formatCount(summary.sessions.total)
+#. placeholder {1}: formatCount(summary.terminals.live)
+#: src/app/settings/links/MachineOverview.tsx
+msgid "共 {0} 会话 · 终端 {1} 存活"
+msgstr "{0} sessions · {1} live terminals"
+
 #: src/app/design/android/StylesChapter.tsx
 msgid "共享实现"
 msgstr "Shared"
@@ -2193,6 +2278,7 @@ msgstr "About me (USER.md)"
 #: src/app/design/foundations/ContentChapter.tsx
 #: src/app/settings/AuxiliaryInspectDialog.tsx
 #: src/app/settings/AuxiliaryPreviewDialog.tsx
+#: src/app/settings/links/MachineOverview.tsx
 #: src/app/settings/ModelProbeDialog.tsx
 #: src/app/settings/TerminalSettingsSection.tsx
 msgid "关闭"
@@ -2251,6 +2337,11 @@ msgstr "Inner radius = outer radius − padding, with a floor per corner style."
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "内存"
 msgstr "Memory"
+
+#. placeholder {0}: formatGiBText(remote.platform.memoryGiB)
+#: src/app/settings/links/MachineOverview.tsx
+msgid "内存 {0}"
+msgstr "Memory {0}"
 
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "内存占用分布"
@@ -2365,6 +2456,10 @@ msgstr "Last time: {0}"
 #: src/app/design/surfaces/NewSessionChapter.tsx
 msgid "最近会话"
 msgstr "Recent sessions"
+
+#: src/app/settings/links/MachineOverview.tsx
+msgid "最近在本机的操作"
+msgstr "Recent activity on this server"
 
 #: src/app/settings/WebhooksSection.tsx
 msgid "最近投递"
@@ -2683,7 +2778,10 @@ msgid "删除预设：{0}"
 msgstr "Delete profile: {0}"
 
 #. placeholder {0}: formatPercent(eventLoop.utilization)
+#. placeholder {0}: formatPercent(loop!.utilization)
 #. placeholder {1}: formatDuration(eventLoop.p99Ms)
+#. placeholder {1}: formatDuration(loop!.p99Ms)
+#: src/app/settings/links/MachineOverview.tsx
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "利用率 {0} · p99 {1}"
 msgstr "Utilization {0} · p99 {1}"
@@ -2697,6 +2795,15 @@ msgstr "To the next turn"
 msgid "刷新"
 msgstr "Refresh"
 
+#. placeholder {0}: formatClock(updatedAt)
+#: src/app/settings/links/MachineOverview.tsx
+msgid "刷新 · 更新于 {0}"
+msgstr "Refresh · Updated at {0}"
+
+#: src/app/settings/links/MachineOverview.tsx
+msgid "刷新状态"
+msgstr "Refresh status"
+
 #: src/app/settings/UpdateSection.tsx
 msgid "刷新页面"
 msgstr "Reload page"
@@ -2705,7 +2812,7 @@ msgstr "Reload page"
 msgid "前一个命令已占用"
 msgstr "Already taken by the previous command"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/MachineOverview.tsx
 msgid "前往开启"
 msgstr "Turn on there"
 
@@ -2744,6 +2851,10 @@ msgstr "{remaining}% left"
 #: src/app/settings/settingsSections.ts
 msgid "功能"
 msgstr "Features"
+
+#: src/app/settings/links/MachineOverview.tsx
+msgid "加密转发"
+msgstr "Encrypted relay"
 
 #: src/app/design/foundations/StatesChapter.tsx
 #: src/app/design/patterns/FeedbackChapter.tsx
@@ -2799,6 +2910,10 @@ msgstr "Matches {0} sessions"
 #: src/app/design/components/InputsChapter.tsx
 msgid "半选"
 msgstr "Indeterminate"
+
+#: src/app/settings/links/MachineOverview.tsx
+msgid "协议版本"
+msgstr "Protocol"
 
 #: src/app/design/foundations/IconChapter.tsx
 msgid "单一图形族 Hugeicons，24 格原生 1.5 描边；颜色继承所在行的文字色。"
@@ -2863,6 +2978,8 @@ msgid "卡片、列表、面板"
 msgstr "Cards, lists, panels"
 
 #. placeholder {0}: formatCount(eventLoop.stalls)
+#. placeholder {0}: formatCount(loop!.stalls)
+#: src/app/settings/links/MachineOverview.tsx
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "卡顿 {0}"
 msgstr "Stalls {0}"
@@ -2945,6 +3062,10 @@ msgstr "Remove “{0}”?"
 #: src/app/settings/channels/BotDetail.tsx
 msgid "去申请"
 msgstr "Request"
+
+#: src/app/settings/links/MachineOverview.tsx
+msgid "双向权限"
+msgstr "Permissions"
 
 #: src/app/settings/ThemeCanvas.tsx
 msgid "双色"
@@ -3082,7 +3203,8 @@ msgstr "A control that obtains a value. Fields share the look of fieldClass; on 
 #: src/app/settings/AppearanceSections.tsx
 #: src/app/settings/BrowserLink.tsx
 #: src/app/settings/channels/AddBotDialog.tsx
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
+#: src/app/settings/links/MachineOverview.tsx
 #: src/app/settings/ShortcutSettings.tsx
 #: src/app/settings/StorageSection.tsx
 #: src/app/settings/WebhooksSection.tsx
@@ -3123,11 +3245,11 @@ msgstr "Changes, files, browser, terminal"
 msgid "叠放顺序"
 msgstr "Stacking order"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "另一台服务器连到这里用的地址"
 msgstr "Address the other server reaches this one at"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "另一台机器访问不到回环地址，请填内网/局域网 IP，或改用 SSH 互联"
 msgstr "Another machine cannot reach a loopback address; enter a LAN/intranet IP or link over SSH instead"
 
@@ -3182,8 +3304,13 @@ msgstr "Only for two or three short options"
 #: src/app/design/foundations/IconChapter.tsx
 #: src/app/design/surfaces/PanelsChapter.tsx
 #: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/links/MachineOverview.tsx
 msgid "只读"
 msgstr "Read-only"
+
+#: src/app/settings/links/MachineOverview.tsx
+msgid "只读权限 + 新建会话与对话"
+msgstr "Read access plus starting sessions and chat"
 
 #: src/app/design/components/InputsChapter.tsx
 msgid "只读的值"
@@ -3213,18 +3340,21 @@ msgstr "Recoverable"
 msgid "可收起的大标题"
 msgstr "Collapsing large title"
 
-#: src/app/settings/LinksSection.tsx
-msgid "可浏览对方目录并新建会话"
-msgstr "Can browse its folders and start sessions"
+#: src/app/settings/links/MachineOverview.tsx
+msgid "可查看对方状态、新建会话并发送消息"
+msgstr "Can inspect status, start sessions, and send messages"
 
-#. placeholder {0}: link.name
-#: src/app/settings/LinksSection.tsx
-msgid "可浏览本机目录并新建会话；{0} 被他人控制时也会波及本机"
-msgstr "Can browse folders here and start sessions. If someone takes over {0}, this server is exposed too"
+#: src/app/settings/links/MachineOverview.tsx
+msgid "可查看对方状态、目录、文件与会话"
+msgstr "Can inspect status, directories, files, and sessions"
 
 #: src/app/settings/BrowserLink.tsx
 msgid "可浏览本机目录并新建会话；对方被他人控制时也会波及本机"
 msgstr "Can browse folders here and start sessions. If someone takes over the other server, this one is exposed too"
+
+#: src/app/settings/links/MachineOverview.tsx
+msgid "可浏览目录、新建会话、运行终端与远程命令"
+msgstr "Can browse directories, start sessions, run terminals, and execute remote commands"
 
 #: src/app/settings/SupportSections.tsx
 msgid "可用"
@@ -3414,6 +3544,10 @@ msgstr "includes renamed"
 msgid "含标签、禁用项、子菜单、勾选项和危险项。"
 msgstr "Includes labels, disabled items, submenus, checked items and dangerous items."
 
+#: src/app/settings/links/MachineOverview.tsx
+msgid "含终端、改文件与远程命令"
+msgstr "Includes terminals, file edits, and remote commands"
+
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "启动于"
 msgstr "Started at"
@@ -3479,7 +3613,7 @@ msgstr "Commands, conversations and projects, in one list"
 msgid "命令与 Skills"
 msgstr "Commands and Skills"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "命令会默认开启「本机操作远端」；断线重连需要免交互 SSH（密钥或 ssh-agent）"
 msgstr "Allows operating the remote server by default; automatic reconnect requires non-interactive SSH (key or ssh-agent)"
 
@@ -3741,7 +3875,7 @@ msgstr "Favorite an answer or snippet in a conversation and it appears here"
 msgid "在几种选择控件之间怎么选"
 msgstr "How to choose among several selection controls"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "在另一台的「设置 › 多机互联 › 粘贴链接串」填入，5 分钟内有效，只能用一次"
 msgstr "Paste it on the other server in Settings › Server links › Paste link string. Valid for 5 minutes, once"
 
@@ -3777,7 +3911,7 @@ msgstr "Run the restore command on the server computer, specifying the backup fo
 msgid "在服务器电脑上运行。"
 msgstr "Runs on the server computer."
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "在本机打开"
 msgstr "Open on this computer"
 
@@ -3789,14 +3923,22 @@ msgstr "Open in browser"
 msgid "在浏览器中打开授权页"
 msgstr "Open the authorization page in your browser"
 
+#: src/app/settings/links/LinkDialogs.tsx
+msgid "在浏览器打开对方地址并核对 6 位比对码"
+msgstr "Open the other server in your browser and match the 6-digit code"
+
 #: src/app/design/components/NavigationChapter.tsx
 msgid "在视图和条目之间移动。页签切换一级视图，行进入一个条目。"
 msgstr "Move between views and items. Tabs switch top-level views; a row opens an item."
 
 #: src/app/settings/DevicesSection.tsx
-#: src/app/settings/LinksSection.tsx
 msgid "在线"
 msgstr "Online"
+
+#. placeholder {0}: transportLabel(link!.transport)
+#: src/app/settings/links/MachineOverview.tsx
+msgid "在线 · {0}"
+msgstr "Online · {0}"
 
 #: src/app/settings/StorageSection.tsx
 msgid "在线整理"
@@ -3846,7 +3988,7 @@ msgstr "Foundations"
 msgid "堆 {0} / {1}"
 msgstr "Heap {0} / {1}"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "填写要连向的远端主机（例如 devbox），在能 SSH 到它的机器终端执行下面命令"
 msgstr "Enter the remote host to connect to (e.g. devbox), then run the command below on a machine that can SSH into it"
 
@@ -3892,7 +4034,7 @@ msgstr "Backup failed"
 msgid "备份已完成"
 msgstr "Backup complete"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "备注"
 msgstr "Note"
 
@@ -4126,7 +4268,7 @@ msgstr "Install on the connected server"
 
 #: src/app/design/surfaces/SessionChapter.tsx
 #: src/app/settings/channels/AddBotDialog.tsx
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 #: src/app/settings/WebhooksSection.tsx
 msgid "完成"
 msgstr "Done"
@@ -4138,6 +4280,10 @@ msgstr "Finish linking"
 #: src/app/settings/channels/CardSettings.tsx
 msgid "完成时 @ 发送人"
 msgstr "Mention the sender on completion"
+
+#: src/app/settings/links/MachineOverview.tsx
+msgid "完整"
+msgstr "Full"
 
 #: src/app/settings/channels/CardSettings.tsx
 msgid "定位重定向问题"
@@ -4239,7 +4385,11 @@ msgstr "The key stays on this server"
 msgid "对一项内容执行操作"
 msgstr "Act on an item"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/MachineOverview.tsx
+msgid "对方主动连接"
+msgstr "Peer dials"
+
+#: src/app/settings/links/MachineOverview.tsx
 msgid "对方可修改本机设置，关闭后自动登录的会话会失效"
 msgstr "The other server can change settings here. Turning this off ends its automatic sign-ins."
 
@@ -4247,7 +4397,15 @@ msgstr "The other server can change settings here. Turning this off ends its aut
 msgid "对方服务器地址"
 msgstr "Other server address"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/MachineOverview.tsx
+msgid "对方版本较旧 · 升级后可查看实时负载与趋势"
+msgstr "Older peer version · Update for live load and trends"
+
+#: src/app/settings/links/MachineOverview.tsx
+msgid "对方版本较旧，升级后可查看实时状态"
+msgstr "Older peer version; update to view live status"
+
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "对方生成链接串后，在这里粘贴"
 msgstr "Paste a link generated on the other server"
 
@@ -4276,9 +4434,14 @@ msgid "对比度提示（{modeLabel}）"
 msgstr "Contrast checks ({modeLabel})"
 
 #. placeholder {0}: link.peerName
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "对端自报：{0}；留空恢复对端名称"
 msgstr "Peer reported: {0}; leave blank to restore"
+
+#: src/app/settings/links/MachineOverview.tsx
+msgctxt "link-inbound-level"
+msgid "对话"
+msgstr "Chat"
 
 #: src/app/design/patterns/PagesChapter.tsx
 msgid "对话、终端、输入框"
@@ -4617,10 +4780,6 @@ msgstr "Stopped"
 msgid "已停用"
 msgstr "Disabled"
 
-#: src/app/settings/LinksSection.tsx
-msgid "已允许"
-msgstr "Allowed"
-
 #: src/app/settings/ModelProbeDialog.tsx
 msgid "已关思考"
 msgstr "Thinking off"
@@ -4740,6 +4899,11 @@ msgstr "Authorized people"
 msgid "已改为回到打开弹窗的按钮，并补上 Esc 的处理。"
 msgstr "Focus now returns to the button that opened the dialog, and Esc is handled too."
 
+#: src/app/settings/links/MachineOverview.tsx
+#: src/app/settings/LinksSection.tsx
+msgid "已断开"
+msgstr "Disconnected"
+
 #: src/app/settings/UpdateSection.tsx
 msgid "已是最新发布版本"
 msgstr "Up to date with the latest release"
@@ -4795,6 +4959,11 @@ msgstr "Expired"
 msgctxt "settings-process-uptime"
 msgid "已运行"
 msgstr "Uptime"
+
+#. placeholder {0}: formatUptime(proc ? proc.uptimeSec : host!.uptimeSec)
+#: src/app/settings/links/MachineOverview.tsx
+msgid "已运行 {0}"
+msgstr "Uptime {0}"
 
 #: src/app/design/mac/StyleMiniature.tsx
 msgid "已运行 2 个命令"
@@ -4995,6 +5164,10 @@ msgstr "Once it exists, ask a team member to create a delegation that receives i
 #: src/app/settings/BrowserLink.tsx
 msgid "建立互联"
 msgstr "Link servers"
+
+#: src/app/settings/links/MachineOverview.tsx
+msgid "建立时间"
+msgstr "Linked"
 
 #: src/app/design/components/InputsChapter.tsx
 msgid "开"
@@ -5268,6 +5441,12 @@ msgstr "Total {0}"
 msgid "总览"
 msgstr "Overview"
 
+#. placeholder {0}: formatBytes(host!.totalMemBytes)
+#. placeholder {1}: formatBytes(proc!.rssBytes)
+#: src/app/settings/links/MachineOverview.tsx
+msgid "总计 {0} · Riffet {1}"
+msgstr "Total {0} · Riffet {1}"
+
 #: src/app/design/components/ActionsChapter.tsx
 msgctxt "terminal-resume-session"
 msgid "恢复"
@@ -5472,11 +5651,6 @@ msgstr "Phone panels only, two to four cells."
 msgid "打开 · 读取中"
 msgstr "Opening · loading"
 
-#. placeholder {0}: link.name
-#: src/app/settings/LinksSection.tsx
-msgid "打开 {0} 的网页"
-msgstr "Open {0}"
-
 #: src/app/design/surfaces/PanelsChapter.tsx
 msgid "打开了什么就有什么页签；关闭按钮在当前页签和悬停时出现，中键或 Delete 也关闭"
 msgstr "A tab for each thing opened; the close button shows on the current tab and on hover, and middle click or Delete also close"
@@ -5510,6 +5684,14 @@ msgstr "Open bot"
 #: src/app/settings/AuxiliaryModelsSection.tsx
 msgid "打开画布查看节点时按轮生成"
 msgstr "Runs per turn when opened on Canvas"
+
+#: src/app/settings/links/MachineOverview.tsx
+msgid "打开终端"
+msgstr "Open terminal"
+
+#: src/app/settings/links/MachineOverview.tsx
+msgid "打开网页"
+msgstr "Open web"
 
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "托管堆"
@@ -5641,6 +5823,10 @@ msgstr "Drag the handle to reorder, or focus it and press ↑ ↓. Esc cancels a
 #: src/app/design/foundations/ElevationChapter.tsx
 msgid "拖放提示"
 msgstr "Drop target"
+
+#: src/app/settings/links/MachineOverview.tsx
+msgid "拨号方"
+msgstr "Dialer"
 
 #: src/app/design/patterns/OverlayChapter.tsx
 msgid "持续存在的状态，留在内容里，随状态解除。"
@@ -6087,7 +6273,7 @@ msgstr "Actions · appear on hover or focus"
 msgid "操作失败"
 msgstr "Operation failed"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/MachineOverview.tsx
 msgid "操作记录"
 msgstr "Activity"
 
@@ -6322,6 +6508,7 @@ msgstr "Document"
 msgid "文档页"
 msgstr "Document page"
 
+#: src/app/settings/links/MachineOverview.tsx
 #: src/app/settings/LinksSection.tsx
 msgid "断开"
 msgstr "End link"
@@ -6404,6 +6591,7 @@ msgstr "New task"
 
 #: src/app/design/foundations/ContentChapter.tsx
 #: src/app/design/patterns/FormsChapter.tsx
+#: src/app/settings/links/MachineOverview.tsx
 msgid "新建会话"
 msgstr "New session"
 
@@ -6462,7 +6650,7 @@ msgid "无气泡，占满阅读列"
 msgstr "No bubble, fills the reading column"
 
 #: src/app/settings/BrowserLink.tsx
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "无法互联"
 msgstr "Couldn't link"
 
@@ -6471,6 +6659,7 @@ msgstr "Couldn't link"
 #: src/app/settings/channels/BotDetail.tsx
 #: src/app/settings/channels/CardSettings.tsx
 #: src/app/settings/channels/ChatRules.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 #: src/app/settings/LinksSection.tsx
 #: src/app/settings/WebhooksSection.tsx
 msgid "无法保存"
@@ -6695,7 +6884,7 @@ msgstr "Couldn't generate a bind code"
 msgid "无法生成配对码"
 msgstr "Couldn't generate a pairing code"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "无法生成链接串"
 msgstr "Couldn't create a link string"
 
@@ -6791,6 +6980,10 @@ msgstr "Couldn't read server status"
 msgid "无法读取机器人"
 msgstr "Couldn't load bots"
 
+#: src/app/settings/LinksSection.tsx
+msgid "无法读取机器状态"
+msgstr "Could not load machine status"
+
 #: src/app/settings/AgentSettingsSection.tsx
 msgid "无法读取模型"
 msgstr "Could not load models"
@@ -6838,7 +7031,7 @@ msgstr "Accessibility"
 msgid "无障碍已开启"
 msgstr "Accessibility on"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "无需开放端口；在能 SSH 到对方的机器上运行"
 msgstr "No open port needed. Run it on the machine that can SSH to the other one"
 
@@ -6938,7 +7131,7 @@ msgstr "Show as"
 msgid "显示全部"
 msgstr "Show all"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "显示名称"
 msgstr "Display name"
 
@@ -6982,6 +7175,10 @@ msgstr "Selection isn't supported yet"
 msgid "暂无已发现的模型"
 msgstr "No discovered models yet"
 
+#: src/app/settings/links/MachineOverview.tsx
+msgid "暂无操作记录"
+msgstr "No activity yet"
+
 #: src/app/design/foundations/ContentChapter.tsx
 msgid "暂无数据"
 msgstr "No data"
@@ -7022,7 +7219,7 @@ msgstr "More"
 #: src/app/design/patterns/ListsChapter.tsx
 #: src/app/design/surfaces/PanelsChapter.tsx
 #: src/app/settings/ConversationRulesSection.tsx
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/MachineOverview.tsx
 #: src/app/settings/TitleRulesSection.tsx
 #: src/app/settings/WebhooksSection.tsx
 msgid "更多操作"
@@ -7117,6 +7314,14 @@ msgstr "Local changes"
 msgid "服务器"
 msgstr "Server"
 
+#: src/app/settings/links/MachineOverview.tsx
+msgid "服务器 ID"
+msgstr "Server ID"
+
+#: src/app/settings/LinksSection.tsx
+msgid "服务器列表"
+msgstr "Server list"
+
 #: src/app/settings/ServiceCharts.tsx
 msgid "服务器刚启动，第一个 10 秒区间还没结束"
 msgstr "The server just started; the first 10-second interval hasn't finished"
@@ -7124,6 +7329,10 @@ msgstr "The server just started; the first 10-second interval hasn't finished"
 #: src/app/settings/PairingDialogs.tsx
 msgid "服务器只监听本机，其他设备无法连接。"
 msgstr "The server only listens on this computer; other devices can't connect."
+
+#: src/app/settings/links/MachineOverview.tsx
+msgid "服务器当前离线，等待重连"
+msgstr "Server is offline, waiting to reconnect"
 
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "服务器没有返回状态数据。"
@@ -7163,6 +7372,7 @@ msgstr "Server mutation buttons: uniformly disabled with an offline reason toolt
 msgid "服务端裁决。多数冲突是同一字段的覆盖，最后写入胜出加冲突提示就够用，换来简单的数据模型和权限检查。"
 msgstr "Server arbitration. Most conflicts overwrite the same field, so last write wins plus a conflict notice is enough, in exchange for a simple data model and permission checks."
 
+#: src/app/settings/links/MachineOverview.tsx
 #: src/app/settings/settingsSections.ts
 msgid "服务管理"
 msgstr "Service"
@@ -7187,7 +7397,7 @@ msgstr "Unsaved and saved"
 msgid "未保存的文件"
 msgstr "Unsaved files"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/MachineOverview.tsx
 msgid "未允许"
 msgstr "Not allowed"
 
@@ -7280,19 +7490,24 @@ msgid "本地源码"
 msgstr "Local source"
 
 #: src/app/design/components/InputsChapter.tsx
+#: src/app/settings/LinksSection.tsx
 msgid "本机"
 msgstr "This machine"
 
-#: src/app/settings/LinksSection.tsx
-msgid "本机名称"
-msgstr "Server name"
+#: src/app/settings/links/MachineOverview.tsx
+msgid "本机主动连接"
+msgstr "This server dials"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "本机唯一，用于多服务器标签与命令行寻址（小写字母、数字、. _ -）"
 msgstr "Unique on this server for labels and CLI targeting (lowercase letters, digits, . _ -)"
 
+#: src/app/settings/links/MachineOverview.tsx
+msgid "本机在线"
+msgstr "Local · Online"
+
 #. placeholder {0}: link.name
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/MachineOverview.tsx
 msgid "本机操作 {0}"
 msgstr "This server can operate {0}"
 
@@ -7308,7 +7523,7 @@ msgstr "Local models"
 msgid "本机环境"
 msgstr "This machine"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "本机能被对方直接访问时使用"
 msgstr "Use when the other server can reach this one directly"
 
@@ -7396,6 +7611,10 @@ msgstr "View"
 #: src/app/design/patterns/ListsChapter.tsx
 msgid "查看会话"
 msgstr "View conversation"
+
+#: src/app/settings/links/MachineOverview.tsx
+msgid "查看全部"
+msgstr "View all"
 
 #: src/app/settings/BrowserLink.tsx
 msgid "查看发起端比对码"
@@ -7577,6 +7796,10 @@ msgstr "Style source"
 #: src/app/design/foundations/TypeChapter.tsx
 msgid "样张文字"
 msgstr "Sample text"
+
+#: src/app/settings/links/MachineOverview.tsx
+msgid "核"
+msgstr "cores"
 
 #: src/app/design/patterns/PagesChapter.tsx
 msgid "核对导出结果"
@@ -7795,6 +8018,10 @@ msgstr "What is happening now stands out"
 msgid "正在安装插件"
 msgstr "Installing plugin"
 
+#: src/app/settings/links/MachineOverview.tsx
+msgid "正在建立加密隧道…"
+msgstr "Establishing encrypted tunnel…"
+
 #: src/app/settings/StorageSection.tsx
 msgid "正在统计"
 msgstr "Scanning"
@@ -7818,6 +8045,10 @@ msgstr "Reading what changed…"
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "正在读取服务器状态"
 msgstr "Loading server status"
+
+#: src/app/settings/links/MachineOverview.tsx
+msgid "正在读取机器状态"
+msgstr "Loading machine status"
 
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "正在重试"
@@ -7941,7 +8172,7 @@ msgid "比例"
 msgstr "Scale"
 
 #: src/app/settings/BrowserLink.tsx
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/MachineOverview.tsx
 msgid "比对码"
 msgstr "Verification code"
 
@@ -8028,7 +8259,7 @@ msgid "没有符合条件的收藏"
 msgstr "No matching favorites"
 
 #: src/app/design/engineering/PluginsChapter.tsx
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 #: src/app/settings/SecurityLog.tsx
 #: src/app/settings/WebhooksSection.tsx
 msgid "没有记录"
@@ -8054,6 +8285,10 @@ msgstr "Footnote"
 #: src/app/settings/ThemeEditor.tsx
 msgid "注释斜体"
 msgstr "Italic comments"
+
+#: src/app/settings/links/MachineOverview.tsx
+msgid "活跃工作量"
+msgstr "Active workload"
 
 #: src/app/settings/ModelProbeDialog.tsx
 msgid "流式生成"
@@ -8204,6 +8439,7 @@ msgstr "Mixed text, punctuation, truncation, wrapping"
 #: src/app/settings/channels/RouteRules.tsx
 #: src/app/settings/ChannelsSection.tsx
 #: src/app/settings/ConversationRulesSection.tsx
+#: src/app/settings/LinksSection.tsx
 #: src/app/settings/ProviderModelList.tsx
 #: src/app/settings/TerminalSettingsSection.tsx
 #: src/app/settings/TitleRulesSection.tsx
@@ -8231,6 +8467,7 @@ msgstr "Add keys"
 msgid "添加提供商"
 msgstr "Add provider"
 
+#: src/app/settings/links/LinkDialogs.tsx
 #: src/app/settings/LinksSection.tsx
 msgid "添加服务器"
 msgstr "Add server"
@@ -8378,6 +8615,10 @@ msgstr "Extra large"
 msgid "状态"
 msgstr "Status"
 
+#: src/app/settings/links/MachineOverview.tsx
+msgid "状态、目录、文件与会话"
+msgstr "Status, directories, files, and sessions"
+
 #: src/app/design/foundations/ColorChapter.tsx
 msgid "状态与差异"
 msgstr "Status and diff"
@@ -8419,11 +8660,6 @@ msgstr "Amber"
 msgid "生成"
 msgstr "Generate"
 
-#: src/app/settings/LinksSection.tsx
-msgctxt "link-invite"
-msgid "生成"
-msgstr "Generate"
-
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "生成 AGENTS.md"
 msgstr "Generate AGENTS.md"
@@ -8444,10 +8680,6 @@ msgstr "Generated for Android"
 msgid "生成到 Mac"
 msgstr "Generated for the Mac"
 
-#: src/app/settings/LinksSection.tsx
-msgid "生成命令"
-msgstr "Generate command"
-
 #: src/app/design/engineering/ArchitectureChapter.tsx
 msgid "生成文件"
 msgstr "Generated files"
@@ -8461,7 +8693,7 @@ msgstr "Generate code"
 msgid "生成配对码"
 msgstr "Generate pairing code"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "生成链接串"
 msgstr "Create link string"
 
@@ -8521,6 +8753,10 @@ msgstr "Link an account with a code made here, in a private chat only"
 #: src/app/settings/AgentSettingsSection.tsx
 msgid "由 Codex 写入 ~/.codex/config.toml"
 msgstr "Written by Codex to ~/.codex/config.toml"
+
+#: src/app/settings/links/MachineOverview.tsx
+msgid "由对方主动连入"
+msgstr "Peer connects here"
 
 #: src/app/settings/channels/BotDetail.tsx
 msgid "申请"
@@ -8636,6 +8872,10 @@ msgstr "Add to tabs"
 msgid "直角"
 msgstr "Square"
 
+#: src/app/settings/links/MachineOverview.tsx
+msgid "直连"
+msgstr "Direct"
+
 #: src/app/design/android/StylesChapter.tsx
 msgid "相连的按钮"
 msgstr "Connected buttons"
@@ -8677,7 +8917,7 @@ msgstr "Short"
 msgid "短任务"
 msgstr "Short task"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "短别名"
 msgstr "Alias"
 
@@ -8754,6 +8994,10 @@ msgstr "Check whether one more prop on an existing component covers it"
 msgid "确认还是撤销"
 msgstr "Confirm or undo"
 
+#: src/app/settings/links/MachineOverview.tsx
+msgid "磁盘可用"
+msgstr "Disk free"
+
 #. placeholder {0}: formatBytes(data.disk.freeBytes)
 #. placeholder {1}: formatBytes(data.disk.totalBytes)
 #: src/app/settings/StorageSection.tsx
@@ -8811,6 +9055,7 @@ msgstr "On leave"
 msgid "离开页面"
 msgstr "Leaving a page"
 
+#: src/app/settings/links/MachineOverview.tsx
 #: src/app/settings/LinksSection.tsx
 msgid "离线"
 msgstr "Offline"
@@ -8818,6 +9063,11 @@ msgstr "Offline"
 #: src/app/design/patterns/FeedbackChapter.tsx
 msgid "离线 · 显示刚刚保存的列表"
 msgstr "Offline · Showing the list saved just now"
+
+#. placeholder {0}: link.lastError
+#: src/app/settings/links/MachineOverview.tsx
+msgid "离线：{0}"
+msgstr "Offline: {0}"
 
 #: src/app/design/surfaces/CouncilChapter.tsx
 msgid "离线时 Web 端还能用吗？"
@@ -8849,7 +9099,7 @@ msgstr "Bottom sheets on phones"
 
 #: src/app/settings/channels/BotDetail.tsx
 #: src/app/settings/DevicesSection.tsx
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/MachineOverview.tsx
 #: src/app/settings/ProfileSection.tsx
 #: src/app/settings/PushKeySection.tsx
 msgid "移除"
@@ -9015,6 +9265,11 @@ msgstr "Tabular figures"
 msgid "等宽铺满"
 msgstr "Equal width, full row"
 
+#. placeholder {0}: formatCount(summary.sessions.waiting)
+#: src/app/settings/links/MachineOverview.tsx
+msgid "等待 {0}"
+msgstr "Waiting {0}"
+
 #: src/app/design/patterns/FeedbackChapter.tsx
 msgid "等待不产生通知，结束后也不留下「已完成」。"
 msgstr "Waiting produces no toast and leaves no \"Completed\" behind when it ends."
@@ -9106,11 +9361,6 @@ msgstr "Bold font weight"
 msgid "粗体提亮 ANSI 颜色"
 msgstr "Brighten bold ANSI colors"
 
-#: src/app/settings/LinksSection.tsx
-msgctxt "link-join"
-msgid "粘贴"
-msgstr "Paste"
-
 #: src/app/settings/ThemeEditor.tsx
 msgid "粘贴 VS Code 主题 JSON / JSONC 内容，或选择文件导入。"
 msgstr "Paste VS Code theme JSON / JSONC or choose a file to import."
@@ -9123,7 +9373,7 @@ msgstr "Paste VS Code theme JSON (with tokenColors)…"
 msgid "粘贴对话内容"
 msgstr "Paste the conversation"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "粘贴链接串"
 msgstr "Paste link string"
 
@@ -9147,6 +9397,7 @@ msgstr "System prompt"
 msgid "系统界面"
 msgstr "System screens"
 
+#: src/app/settings/links/MachineOverview.tsx
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "系统负载"
 msgstr "System load"
@@ -9175,6 +9426,10 @@ msgstr "Plain"
 #: src/app/settings/AppearanceSections.tsx
 msgid "紧凑"
 msgstr "Compact"
+
+#: src/app/settings/links/MachineOverview.tsx
+msgid "紧张"
+msgstr "High"
 
 #: src/app/design/components/FeedbackChapter.tsx
 #: src/app/design/patterns/OverlayChapter.tsx
@@ -9244,6 +9499,12 @@ msgstr "Composition example"
 msgid "终端"
 msgstr "Terminal"
 
+#. placeholder {0}: formatCount(summary.terminals.live)
+#. placeholder {1}: formatCount(remote.activeJobs)
+#: src/app/settings/links/MachineOverview.tsx
+msgid "终端 {0} 存活 · 远程作业 {1}"
+msgstr "{0} live terminals · {1} remote jobs"
+
 #: src/app/settings/TerminalSettingsSection.tsx
 msgid "终端写入剪贴板"
 msgstr "Terminal clipboard writes"
@@ -9252,7 +9513,7 @@ msgstr "Terminal clipboard writes"
 msgid "终端只接受 #rrggbb，透明度会被忽略。"
 msgstr "The terminal accepts only #rrggbb; transparency is ignored."
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "终端命令"
 msgstr "Terminal command"
 
@@ -9284,12 +9545,12 @@ msgstr "Terminal color scheme"
 msgid "终端颜色（16 色）"
 msgstr "Terminal colors (16)"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "经 SSH 互联"
 msgstr "Link over SSH"
 
 #: src/app/settings/BrowserLink.tsx
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "经网页授权互联"
 msgstr "Link via browser"
 
@@ -9391,7 +9652,7 @@ msgstr "Slow fade"
 
 #: src/app/design/surfaces/PanelsChapter.tsx
 #: src/app/settings/ConversationRulesSection.tsx
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/MachineOverview.tsx
 #: src/app/settings/WebhooksSection.tsx
 msgid "编辑"
 msgstr "Edit"
@@ -9423,7 +9684,7 @@ msgstr "Editor command"
 msgid "编辑对话规则"
 msgstr "Edit conversation rule"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "编辑服务器"
 msgstr "Edit server"
 
@@ -9455,6 +9716,10 @@ msgstr "Gateway type"
 #: src/app/design/engineering/PluginsChapter.tsx
 msgid "网格"
 msgstr "Grid"
+
+#: src/app/settings/links/MachineOverview.tsx
+msgid "网页与连接"
+msgstr "Web & connection"
 
 #: src/app/settings/SupportSections.tsx
 msgid "网页交互诊断"
@@ -9869,6 +10134,10 @@ msgstr "Count"
 msgid "计时"
 msgstr "Elapsed time"
 
+#: src/app/settings/links/MachineOverview.tsx
+msgid "计算规格"
+msgstr "Compute"
+
 #: src/app/design/components/NavigationChapter.tsx
 msgid "让 Agent 操作一个由 Riffet 托管的浏览器。"
 msgstr "Lets the Agent use a browser Riffet hosts."
@@ -10058,6 +10327,10 @@ msgstr "Ask"
 msgid "该 Agent 尚未配置提供商"
 msgstr "No provider is configured for this agent"
 
+#: src/app/settings/links/MachineOverview.tsx
+msgid "详情与操作记录"
+msgstr "Details & activity"
+
 #: src/app/settings/AuxiliaryInspectDialog.tsx
 msgid "详情视图"
 msgstr "Detail view"
@@ -10178,6 +10451,10 @@ msgstr "Read the key {subject}"
 msgid "读取失败，可以在下方手动填写模型 ID。"
 msgstr "Couldn't read the list. You can add model IDs manually below."
 
+#: src/app/settings/links/MachineOverview.tsx
+msgid "读取机器状态失败：{error}"
+msgstr "Failed to read machine status: {error}"
+
 #: src/app/design/patterns/NavigationChapter.tsx
 msgid "读者在四层之间移动：会话、盖在会话上的页面、浮层，以及侧栏和标签页这两条通往会话的路。"
 msgstr "The reader moves among four layers: the conversation, pages over it, overlays, and the sidebar and tabs as two routes into a conversation."
@@ -10239,6 +10516,10 @@ msgstr "Across all layers"
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "贴在列边缘的导轨"
 msgstr "Rail attached to the column edge"
+
+#: src/app/settings/links/MachineOverview.tsx
+msgid "资源与服务"
+msgstr "Resources & service"
 
 #: src/app/settings/PreferencesSections.tsx
 msgid "资源回收"
@@ -10544,6 +10825,7 @@ msgstr "Runs and usage"
 
 #: src/app/design/components/FeedbackChapter.tsx
 #: src/app/design/patterns/FormsChapter.tsx
+#: src/app/settings/links/MachineOverview.tsx
 msgid "运行中"
 msgstr "Running"
 
@@ -10747,6 +11029,7 @@ msgstr "{0, plural, one {# process} other {# processes}}, including {agents, plu
 #: src/app/design/components/FeedbackChapter.tsx
 #: src/app/design/foundations/AccessibilityChapter.tsx
 #: src/app/design/surfaces/SessionChapter.tsx
+#: src/app/settings/links/MachineOverview.tsx
 msgid "进行中"
 msgstr "In progress"
 
@@ -10759,6 +11042,10 @@ msgstr "{0} in flight"
 msgid "进行中的按钮宽度不变，Spinner 叠在原位。"
 msgstr "A busy button keeps its width; the spinner sits in place."
 
+#: src/app/settings/links/MachineOverview.tsx
+msgid "远程作业"
+msgstr "Remote jobs"
+
 #. placeholder {0}: event.detail ?? ''
 #: src/app/settings/SecurityLog.tsx
 msgid "远程执行 {0}"
@@ -10768,7 +11055,7 @@ msgstr "Ran remotely: {0}"
 msgid "远程服务器"
 msgstr "Remote server"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "远端 riffet 路径（可选）"
 msgstr "Remote riffet path (optional)"
 
@@ -10793,6 +11080,7 @@ msgid "连接与访问"
 msgstr "Connection & Access"
 
 #: src/app/settings/ChannelsSection.tsx
+#: src/app/settings/links/MachineOverview.tsx
 #: src/app/settings/LinksSection.tsx
 msgid "连接中"
 msgstr "Connecting"
@@ -10811,10 +11099,6 @@ msgstr "Connection failed"
 #: src/app/design/patterns/FeedbackChapter.tsx
 msgid "连接已断开"
 msgstr "Disconnected"
-
-#: src/app/settings/LinksSection.tsx
-msgid "连接服务器"
-msgstr "Connect to server"
 
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "连续合并"
@@ -10904,6 +11188,10 @@ msgstr "Rules for choosing a control"
 #: src/app/settings/ThemeEditor.tsx
 msgid "选择文件…"
 msgstr "Choose file…"
+
+#: src/app/settings/LinksSection.tsx
+msgid "选择服务器"
+msgstr "Select server"
 
 #: src/app/design/surfaces/PanelsChapter.tsx
 msgid "选择本地音视频"
@@ -11142,6 +11430,7 @@ msgstr "Rescan"
 #: src/app/settings/DefaultApprovalSetting.tsx
 #: src/app/settings/DevicesSection.tsx
 #: src/app/settings/FileHistorySettings.tsx
+#: src/app/settings/links/MachineOverview.tsx
 #: src/app/settings/LinksSection.tsx
 #: src/app/settings/PairingDialogs.tsx
 #: src/app/settings/ProviderUsage.tsx
@@ -11168,7 +11457,7 @@ msgstr "Auth {0}"
 msgid "铺满窗口，一页一个决定；内容列 440，主按钮高 40、回车前进。只在需要决定时出现的页不计入进度。"
 msgstr "Fills the window, one decision per page; a 440 column, a 40-high main button, Return to go on. A page shown only when there is something to decide counts in the progress only then."
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/links/LinkDialogs.tsx
 msgid "链接串"
 msgstr "Link string"
 
@@ -11379,9 +11668,9 @@ msgid "需兼容 OpenAI Responses API，地址要带 /v1"
 msgstr "Must be compatible with the OpenAI Responses API; include /v1 in the address"
 
 #. placeholder {0}: link.name
-#: src/app/settings/LinksSection.tsx
-msgid "需在 {0} 上开启"
-msgstr "Turn on in {0}"
+#: src/app/settings/links/MachineOverview.tsx
+msgid "需在 {0} 上开启入站权限"
+msgstr "Enable inbound access on {0}"
 
 #: src/app/design/android/OverlayChapter.tsx
 msgid "需要"
@@ -11781,6 +12070,10 @@ msgstr "Height animation"
 #: src/app/settings/AgentSettingsSection.tsx
 msgid "高级启动配置"
 msgstr "Advanced launch configuration"
+
+#: src/app/settings/links/MachineOverview.tsx
+msgid "高负载"
+msgstr "High load"
 
 #: src/app/design/foundations/ColorChapter.tsx
 msgid "墨色"

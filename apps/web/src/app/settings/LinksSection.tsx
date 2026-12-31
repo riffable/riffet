@@ -1,30 +1,165 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { LINK_BROWSER_PAGES, LINK_BUDGET, type LinkAuditEntry, type LinkInfo, type LinkInviteResult, type LinkSelfInfo, type LinkUpdateRequest } from '@contracts';
-import { IconCircleAlert, IconEllipsis, IconExternalLink, IconHistory, IconLink, IconPencilLine, IconRefreshCw, IconTerminal, IconUnlink } from '@/components/icons';
+import {
+  LINK_BUDGET,
+  type LinkInboundLevel,
+  type LinkInfo,
+  type LinkSelfInfo,
+  type RemoteServerInfo,
+  type ServerHealthSummary,
+} from '@contracts';
+import { IconCircleAlert, IconLink, IconPlus, IconRefreshCw } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { CopyButton } from '@/components/ui/copy-button';
-import { EmptyState, Field, Input, Spinner, StatusDot, Switch, Textarea } from '@/components/ui/controls';
-import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { EmptyState, Spinner, StatusDot } from '@/components/ui/controls';
 import { FeedbackNotice } from '@/components/ui/feedback-notice';
-import { Tip } from '@/components/ui/tooltip';
-import { api, HttpError } from '@/lib/api';
-import { openLinkedPage } from '../openLinkedPage';
+import { api, apiFor, HttpError } from '@/lib/api';
 import { confirmDialog } from '@/lib/dialogs';
-import { hostInfo } from '@/lib/platform';
 import { useVisibleInterval } from '@/lib/use-visible-interval';
-import { cn, errorMessage, timeAgo } from '@/lib/utils';
-import { formatServerPlatform } from '../useServerLabel';
-import { BrowserLinkDialog, InboundChoice } from './BrowserLink';
-import { SettingsGroup, SettingsRow } from './SettingsLayout';
+import { cn, errorMessage } from '@/lib/utils';
+import { BrowserLinkDialog } from './BrowserLink';
+import { AddServerDialog, EditLinkDialog, InviteDialog, JoinDialog, LinkAuditDialog, SshLinkDialog, type AddLinkMethod } from './links/LinkDialogs';
+import { MachineOverview, osBadgeLabel, resolveLevel, rttToneClass, transportLabel, type MachineTelemetryState } from './links/MachineOverview';
+
+export const SELF_MACHINE_KEY = '__self__';
+/** Poll selected machine telemetry at twice the link-list cadence so active charts stay fresh without extra noise. */
+const TELEMETRY_POLL_MS = LINK_BUDGET.settingsPollMs * 2;
 
 /**
- * 设置 › 多机互联 (docs/SERVER-LINKS.md §10): the servers linked with this one. Connection direction and permission
- * direction are independent: whichever machine can reach the other opens the tunnel, and each server decides
- * whether the other may operate it. The other server's own settings are changed in its own web app.
+ * Picks a valid machine key when the list changes: keeps the current selection while it still exists,
+ * otherwise defaults to the first online peer (or self when there are no linked servers).
  */
-export function LinksSection() {
+export function resolveSelectedMachineKey(current: string | undefined, links: readonly LinkInfo[]): string {
+  if (current === SELF_MACHINE_KEY) return SELF_MACHINE_KEY;
+  if (current && links.some((link) => link.serverId === current)) return current;
+  return links.find((link) => link.state === 'online')?.serverId ?? links[0]?.serverId ?? SELF_MACHINE_KEY;
+}
+
+/** Whether telemetry (`remote/info` + `system/summary`) should be fetched for the selected machine. */
+export function canReadMachineTelemetry(selectedKey: string, links: readonly LinkInfo[]): boolean {
+  if (selectedKey === SELF_MACHINE_KEY) return true;
+  const link = links.find((item) => item.serverId === selectedKey);
+  if (!link || link.state !== 'online') return false;
+  return resolveLevel(link.outboundLevel, link.outbound) !== 'off';
+}
+
+/**
+ * Whether an error from `/api/system/summary` or `/api/remote/info` indicates the peer runs an older
+ * Riffet version that does not expose or allow that read-only status endpoint over a link.
+ */
+export function isTelemetryEndpointUnsupported(reason: unknown): boolean {
+  return reason instanceof HttpError && (reason.status === 404 || reason.code === 'LINK_FORBIDDEN');
+}
+
+interface TelemetryRecord {
+  key: string;
+  summary?: ServerHealthSummary;
+  remote?: RemoteServerInfo;
+  summaryUnsupported: boolean;
+  remoteUnsupported: boolean;
+  error: string;
+  loading: boolean;
+}
+
+/**
+ * Fetches L2 (`GET /api/remote/info`) and L3 (`GET /api/system/summary`) only for the currently
+ * selected readable machine. Switching machines aborts the previous request and ignores stale results.
+ */
+function useMachineTelemetry(selectedKey: string, readable: boolean, peerVersion?: string) {
+  const { t } = useLingui();
+  const [record, setRecord] = useState<TelemetryRecord>({
+    key: selectedKey,
+    summaryUnsupported: false,
+    remoteUnsupported: false,
+    error: '',
+    loading: readable,
+  });
+  const requestSeq = useRef(0);
+  const controllerRef = useRef<AbortController | undefined>(undefined);
+
+  const load = useCallback(async (forceRefresh = false) => {
+    controllerRef.current?.abort();
+    if (!readable) {
+      setRecord({ key: selectedKey, summaryUnsupported: false, remoteUnsupported: false, error: '', loading: false });
+      return;
+    }
+    const seq = ++requestSeq.current;
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    setRecord((prev) => prev.key === selectedKey
+      ? { ...prev, loading: !prev.summary && !prev.remote }
+      : { key: selectedKey, summaryUnsupported: false, remoteUnsupported: false, error: '', loading: true });
+
+    const client = selectedKey === SELF_MACHINE_KEY ? api : apiFor(selectedKey);
+    const [summaryResult, remoteResult] = await Promise.allSettled([
+      client.serverHealthSummary(controller.signal),
+      client.remoteInfo(forceRefresh, controller.signal),
+    ]);
+    if (controller.signal.aborted || requestSeq.current !== seq) return;
+
+    const summary = summaryResult.status === 'fulfilled' ? summaryResult.value : undefined;
+    const remote = remoteResult.status === 'fulfilled' ? remoteResult.value : undefined;
+    const summaryReason = summaryResult.status === 'rejected' ? summaryResult.reason : undefined;
+    const remoteReason = remoteResult.status === 'rejected' ? remoteResult.reason : undefined;
+
+    // Older peers without `/api/system/summary` or `/api/remote/info` answer 404 or 403 LINK_FORBIDDEN;
+    // degrade cleanly instead of flashing a generic error banner.
+    const summaryUnsupported = isTelemetryEndpointUnsupported(summaryReason);
+    const remoteUnsupported = isTelemetryEndpointUnsupported(remoteReason);
+    const visibleReason = !summaryUnsupported && summaryReason
+      ? summaryReason
+      : (!summary && !remoteUnsupported && remoteReason ? remoteReason : undefined);
+
+    setRecord((prev) => {
+      const same = prev.key === selectedKey;
+      return {
+        key: selectedKey,
+        summary: summary ?? (same ? prev.summary : undefined),
+        remote: remote ?? (same ? prev.remote : undefined),
+        summaryUnsupported: summary ? false : (summaryUnsupported || (same && prev.summaryUnsupported)),
+        remoteUnsupported: remote ? false : (remoteUnsupported || (same && prev.remoteUnsupported)),
+        error: visibleReason ? errorMessage(visibleReason, t`无法读取机器状态`) : '',
+        loading: false,
+      };
+    });
+  }, [selectedKey, readable, peerVersion, t]);
+
+  useEffect(() => {
+    void load(false);
+    return () => { controllerRef.current?.abort(); };
+  }, [load]);
+
+  const fullyUnsupported = record.key === selectedKey && !record.summary && !record.remote && record.summaryUnsupported && record.remoteUnsupported;
+
+  useVisibleInterval(() => {
+    if (readable && !fullyUnsupported) void load(false);
+  }, TELEMETRY_POLL_MS);
+
+  const telemetry: MachineTelemetryState = record.key === selectedKey
+    ? {
+        summary: record.summary,
+        remote: record.remote,
+        loading: record.loading,
+        summaryUnsupported: record.summaryUnsupported,
+        remoteUnsupported: record.remoteUnsupported,
+        error: record.error,
+      }
+    : { loading: readable, summaryUnsupported: false, remoteUnsupported: false, error: '' };
+
+  return { telemetry, refreshTelemetry: () => void load(true) };
+}
+
+export interface LinksSectionProps {
+  onOpenServiceStatus?: () => void;
+  onNewSessionOnServer?: (serverId: string) => void;
+  onOpenTerminalOnServer?: (serverId: string) => void;
+}
+
+/**
+ * 设置 › 多机互联 (docs/SERVER-LINKS.md §10): responsive master-detail console showing this server
+ * and every linked peer with heartbeat latency, live resource health, environment toolchains, quick
+ * actions and directional permissions.
+ */
+export function LinksSection({ onOpenServiceStatus, onNewSessionOnServer, onOpenTerminalOnServer }: LinksSectionProps = {}) {
   const { t } = useLingui();
   const [links, setLinks] = useState<LinkInfo[]>();
   const [self, setSelf] = useState<LinkSelfInfo>();
@@ -33,7 +168,9 @@ export function LinksSection() {
   const [actionError, setActionError] = useState('');
   const [busy, setBusy] = useState<string>();
   const [revision, setRevision] = useState(0);
-  const [dialog, setDialog] = useState<'browser' | 'ssh' | 'invite' | 'join'>();
+  const [selectedKey, setSelectedKey] = useState<string>();
+  const [addPickerOpen, setAddPickerOpen] = useState(false);
+  const [dialog, setDialog] = useState<AddLinkMethod>();
   const [editing, setEditing] = useState<LinkInfo>();
   const [auditing, setAuditing] = useState<LinkInfo>();
   const readRef = useRef<() => void>(() => {});
@@ -41,7 +178,11 @@ export function LinksSection() {
   useEffect(() => {
     const controller = new AbortController();
     const read = () => api.links(controller.signal)
-      .then(({ links: list, self: selfInfo }) => { setLinks(list); if (selfInfo) setSelf(selfInfo); setError(''); })
+      .then(({ links: list, self: selfInfo }) => {
+        setLinks(list);
+        if (selfInfo) setSelf(selfInfo);
+        setError('');
+      })
       .catch((reason) => {
         if (controller.signal.aborted) return;
         setError(reason instanceof HttpError && reason.code === 'LINK_FORBIDDEN'
@@ -50,395 +191,296 @@ export function LinksSection() {
     readRef.current = read;
     void read();
     return () => { controller.abort(); readRef.current = () => {}; };
-  }, [revision]);
-  // A tunnel coming up or dropping shows while the page is open; the shared hook skips hidden tabs.
+  }, [revision, t]);
+
+  // A tunnel coming up, dropping, or updating RTT shows while the page is open; hidden tabs skip ticks.
   useVisibleInterval(() => readRef.current(), LINK_BUDGET.settingsPollMs);
+
+  const sortedLinks = useMemo(() => {
+    if (!links) return [];
+    const order = (state: LinkInfo['state']) => (state === 'online' ? 0 : state === 'connecting' ? 1 : state === 'offline' ? 2 : 3);
+    return [...links].sort((a, b) => order(a.state) - order(b.state) || a.name.localeCompare(b.name));
+  }, [links]);
+
+  const activeKey = useMemo(
+    () => resolveSelectedMachineKey(selectedKey, sortedLinks),
+    [selectedKey, sortedLinks],
+  );
+
+  const readable = useMemo(
+    () => canReadMachineTelemetry(activeKey, sortedLinks),
+    [activeKey, sortedLinks],
+  );
+
+  const activePeerVersion = useMemo(
+    () => (activeKey === SELF_MACHINE_KEY ? undefined : sortedLinks.find((item) => item.serverId === activeKey)?.version),
+    [activeKey, sortedLinks],
+  );
+
+  const { telemetry, refreshTelemetry } = useMachineTelemetry(activeKey, readable, activePeerVersion);
 
   const refresh = () => setRevision((value) => value + 1);
   const run = async (serverId: string, action: () => Promise<unknown>, failure: string) => {
-    setBusy(serverId); setActionError('');
-    try { await action(); } catch (reason) { setActionError(errorMessage(reason, failure)); } finally { setBusy(undefined); refresh(); }
+    setBusy(serverId);
+    setActionError('');
+    try { await action(); }
+    catch (reason) { setActionError(errorMessage(reason, failure)); }
+    finally { setBusy(undefined); refresh(); }
   };
+
   const remove = async (link: LinkInfo) => {
-    if (await confirmDialog({ title: t`与 ${link.name} 断开互联？`, description: t`两台服务器都会断开，之后要重新互联`, confirmLabel: t`断开`, destructive: true })) {
+    const confirmed = link.state === 'removed'
+      ? true
+      : await confirmDialog({
+          title: t`与 ${link.name} 断开互联？`,
+          description: t`两台服务器都会断开，之后要重新互联`,
+          confirmLabel: t`断开`,
+          destructive: true,
+        });
+    if (confirmed) {
       await run(link.serverId, () => api.removeLink(link.serverId), t`无法断开互联`);
     }
   };
 
-  if (!links) return error
-    ? <EmptyState icon={<IconCircleAlert />} title={t`无法读取互联的服务器`} description={error}>
-      <Button size="sm" onClick={refresh}><IconRefreshCw /><Trans>重试</Trans></Button>
-    </EmptyState>
-    : <div className="flex justify-center p-5"><Spinner /></div>;
+  if (!links) {
+    return error
+      ? (
+        <EmptyState icon={<IconCircleAlert />} title={t`无法读取互联的服务器`} description={error}>
+          <Button size="sm" onClick={refresh}><IconRefreshCw /><Trans>重试</Trans></Button>
+        </EmptyState>
+      )
+      : <div className="flex justify-center p-5"><Spinner /></div>;
+  }
 
-  return <div className="flex flex-col gap-6">
-    <FeedbackNotice scope="links" message={actionError || error} tone="danger" />
-    {self && <SelfServerGroup self={self} busy={busy === 'self'} onSave={(name) => void run('self', () => api.updateSelfLinkName(name), t`无法保存服务器名称`)} />}
-    {links.length === 0 && <EmptyState icon={<IconLink />} title={t`还没有互联的服务器`} />}
-    {links.map((link) => <LinkGroup key={link.serverId} link={link} busy={busy === link.serverId}
-      onInbound={(inbound) => void run(link.serverId, () => api.updateLink(link.serverId, { inbound }), t`无法保存`)}
-      onWebLogin={(webLogin) => void run(link.serverId, () => api.updateLink(link.serverId, { webLogin }), t`无法保存`)}
-      onEdit={() => setEditing(link)}
-      onAudit={() => setAuditing(link)}
-      onRemove={() => void remove(link)} />)}
-    <SettingsGroup title={t`添加服务器`}>
-      {hostInfo().local && <SettingsRow title={t`经网页授权互联`}>
-        <Button size="sm" onClick={() => setDialog('browser')}><Trans>连接服务器</Trans></Button>
-      </SettingsRow>}
-      <SettingsRow title={t`经 SSH 互联`} description={t`无需开放端口；在能 SSH 到对方的机器上运行`}>
-        <Button size="sm" onClick={() => setDialog('ssh')}><IconTerminal /><Trans>生成命令</Trans></Button>
-      </SettingsRow>
-      <SettingsRow title={t`生成链接串`} description={t`本机能被对方直接访问时使用`}>
-        <Button size="sm" onClick={() => setDialog('invite')}><Trans context="link-invite">生成</Trans></Button>
-      </SettingsRow>
-      <SettingsRow title={t`粘贴链接串`} description={t`对方生成链接串后，在这里粘贴`}>
-        <Button size="sm" onClick={() => setDialog('join')}><Trans context="link-join">粘贴</Trans></Button>
-      </SettingsRow>
-    </SettingsGroup>
-    {dialog === 'browser' && <BrowserLinkDialog open onOpenChange={(open) => { if (!open) setDialog(undefined); }} />}
-    <SshLinkDialog open={dialog === 'ssh'} onOpenChange={(open) => setDialog(open ? 'ssh' : undefined)} />
-    <InviteDialog open={dialog === 'invite'} onOpenChange={(open) => setDialog(open ? 'invite' : undefined)} />
-    <JoinDialog open={dialog === 'join'} onOpenChange={(open) => setDialog(open ? 'join' : undefined)} onJoined={refresh} />
-    <EditLinkDialog link={editing} onOpenChange={(open) => { if (!open) setEditing(undefined); }} onSaved={refresh} />
-    <LinkAuditDialog link={auditing} onOpenChange={(open) => { if (!open) setAuditing(undefined); }} />
-  </div>;
-}
+  const onlineCount = sortedLinks.filter((item) => item.state === 'online').length;
+  const activeLink = activeKey === SELF_MACHINE_KEY ? undefined : sortedLinks.find((item) => item.serverId === activeKey);
+  const overviewTarget = activeLink
+    ? ({ kind: 'peer', link: activeLink } as const)
+    : self
+      ? ({ kind: 'self', self } as const)
+      : undefined;
 
-function SelfServerGroup({ self, busy, onSave }: { self: LinkSelfInfo; busy: boolean; onSave: (name: string) => void }) {
-  const { t } = useLingui();
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(self.name);
-  useEffect(() => { if (!editing) setDraft(self.name); }, [self.name, editing]);
-  const platform = formatServerPlatform(self.platform);
-
-  const submit = () => {
-    setEditing(false);
-    const trimmed = draft.trim();
-    if (trimmed === self.name) return;
-    onSave(trimmed);
+  const chooseAddMethod = (method: AddLinkMethod) => {
+    setAddPickerOpen(false);
+    setDialog(method);
   };
 
-  return <SettingsGroup>
-    <SettingsRow title={t`本机名称`} description={platform || undefined}>
-      {editing ? (
-        <div className="flex items-center gap-1.5">
-          <Input
-            value={draft}
-            maxLength={LINK_BUDGET.nameChars}
-            placeholder={self.defaultName}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') submit();
-              if (event.key === 'Escape') { setDraft(self.name); setEditing(false); }
-            }}
-            className="h-8 w-44"
-            autoFocus
-          />
-          <Button size="sm" disabled={busy} onClick={submit}><Trans>保存</Trans></Button>
-          <Button size="sm" variant="ghost" onClick={() => { setDraft(self.name); setEditing(false); }}><Trans>取消</Trans></Button>
+  return (
+    <div className="@container flex flex-col gap-4">
+      <FeedbackNotice scope="links" message={actionError || error} tone="danger" />
+
+      {/* Compact horizontal machine switcher in dialog / narrow layouts (< @3xl) */}
+      <div className="flex items-center gap-2 @3xl:hidden">
+        <div role="tablist" aria-label={t`服务器列表`} className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
+          {self && (
+            <CompactMachineChip
+              selected={activeKey === SELF_MACHINE_KEY}
+              tone="success"
+              name={self.name}
+              meta={t`本机`}
+              onClick={() => setSelectedKey(SELF_MACHINE_KEY)}
+            />
+          )}
+          {sortedLinks.map((link) => (
+            <CompactMachineChip
+              key={link.serverId}
+              selected={activeKey === link.serverId}
+              tone={link.state === 'online' ? 'success' : link.state === 'connecting' ? 'warning' : link.state === 'removed' ? 'danger' : 'idle'}
+              pulse={link.state === 'connecting'}
+              name={link.name}
+              meta={link.state === 'online'
+                ? (link.rttMs !== undefined ? `${link.rttMs}ms` : transportLabel(link.transport))
+                : link.state === 'connecting'
+                  ? t`连接中`
+                  : link.state === 'removed'
+                    ? t`已断开`
+                    : t`离线`}
+              metaClass={link.state === 'online' ? rttToneClass(link.rttMs) : undefined}
+              onClick={() => setSelectedKey(link.serverId)}
+            />
+          ))}
         </div>
-      ) : (
-        <div className="flex items-center gap-2">
-          <span className="max-w-48 truncate text-sm font-medium text-fg">{self.name}</span>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setEditing(true)}><IconPencilLine /><Trans>修改</Trans></Button>
-        </div>
-      )}
-    </SettingsRow>
-  </SettingsGroup>;
-}
-
-/**
- * Only the receiving server grants inbound access and automatic web sign-in.
- */
-function LinkGroup({ link, busy, onInbound, onWebLogin, onEdit, onAudit, onRemove }: { link: LinkInfo; busy: boolean; onInbound: (inbound: boolean) => void; onWebLogin: (enabled: boolean) => void; onEdit: () => void; onAudit: () => void; onRemove: () => void }) {
-  const { t } = useLingui();
-  const removed = link.state === 'removed';
-  const state = link.state === 'online' ? t`在线` : link.state === 'connecting' ? t`连接中` : removed ? t`${link.name} 已断开互联` : t`离线`;
-  const platform = formatServerPlatform(link.platform);
-  const status = [
-    state,
-    link.alias,
-    platform,
-    link.version ?? '',
-    link.state !== 'online' && !removed && link.lastError ? link.lastError : '',
-  ].filter(Boolean).join(' · ');
-  // The relayed port is on this server's machine, so only a browser there can open it; it is encrypted up to the peer.
-  const relay = hostInfo().local ? link.localWebUrl : undefined;
-  const webUrl = relay || link.webUrl;
-  const openPeer = (event: React.MouseEvent<HTMLAnchorElement>) => {
-    if (!relay || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    void openLinkedPage(link);
-  };
-
-  const actions = <div className="flex items-center gap-0.5">
-    {webUrl && <Tip label={t`打开 ${link.name} 的网页`}>
-      <Button size="icon-sm" variant="quiet" asChild><a href={webUrl} onClick={openPeer} target="_blank" rel="noreferrer" aria-label={t`打开 ${link.name} 的网页`}><IconExternalLink /></a></Button>
-    </Tip>}
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild><Button size="icon-sm" variant="quiet" disabled={busy} aria-label={t`更多操作`}><IconEllipsis /></Button></DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        {!removed && <DropdownMenuItem onSelect={onEdit}><IconPencilLine /><Trans>编辑</Trans></DropdownMenuItem>}
-        {!removed && <DropdownMenuItem onSelect={onAudit}><IconHistory /><Trans>操作记录</Trans></DropdownMenuItem>}
-        {!removed && <DropdownMenuSeparator />}
-        <DropdownMenuItem variant="danger" onSelect={onRemove}><IconUnlink />{removed ? <Trans>移除</Trans> : <Trans>断开</Trans>}</DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  </div>;
-
-  return <SettingsGroup title={link.name} action={actions}>
-    <div className="flex items-center gap-6 py-3.5 max-md:flex-col max-md:items-stretch max-md:gap-2 max-md:py-3">
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex items-center gap-1.5 text-sm text-fg-2">{link.state === 'online' && <StatusDot tone="success" />}<span className="truncate">{status}</span></span>
-        {link.note && <span className="truncate text-xs text-fg-3">{link.note}</span>}
-        {link.address && <span className="truncate font-mono text-xs text-fg-4">{link.transport === 'ssh' ? `ssh ${link.address}` : link.address}</span>}
+        <Button size="sm" variant="secondary" className="shrink-0" onClick={() => setAddPickerOpen(true)}>
+          <IconPlus /><Trans>添加</Trans>
+        </Button>
       </div>
-      {!removed && <Tip label={t`与 ${link.name} 上显示的相同才可信`}>
-        <span tabIndex={0} className="shrink-0 rounded-md text-xs text-fg-3 outline-none focus-visible:ring-2 focus-visible:ring-focus">
-          <Trans>比对码</Trans> <span className="font-mono tabular-nums text-fg-2">{link.verificationCode}</span>
-        </span>
-      </Tip>}
+
+      {/* Main layout: full master-detail split in wide/full-page mode (@3xl), single focused column in dialog mode */}
+      <div className="flex flex-col gap-4 @3xl:grid @3xl:grid-cols-[236px_minmax(0,1fr)] @3xl:items-start @3xl:gap-5">
+        <aside className="hidden @3xl:sticky @3xl:top-0 @3xl:flex" aria-label={t`服务器列表`}>
+          <div className="group-card flex w-full flex-col overflow-hidden rounded-card bg-elevated">
+            <div className="flex items-center justify-between gap-2 px-3 py-2 edge-b">
+              <span className="text-xs text-fg-3 tabular-nums">
+                {sortedLinks.length > 0
+                  ? <Trans>{onlineCount + 1} / {sortedLinks.length + 1} 在线</Trans>
+                  : <Trans>本机</Trans>}
+              </span>
+              <Button size="sm" variant="quiet" onClick={() => setAddPickerOpen(true)}>
+                <IconPlus /><Trans>添加</Trans>
+              </Button>
+            </div>
+            <div role="tablist" aria-orientation="vertical" aria-label={t`选择服务器`} className="flex flex-col gap-1 p-1.5">
+              {self && (
+                <SidebarMachineItem
+                  selected={activeKey === SELF_MACHINE_KEY}
+                  tone="success"
+                  name={self.name}
+                  badge={osBadgeLabel(self.platform)}
+                  meta={t`本机`}
+                  onClick={() => setSelectedKey(SELF_MACHINE_KEY)}
+                />
+              )}
+              {sortedLinks.length > 0 && <div className="mx-2 my-0.5 edge-t" />}
+              {sortedLinks.map((link) => (
+                <SidebarMachineItem
+                  key={link.serverId}
+                  selected={activeKey === link.serverId}
+                  tone={link.state === 'online' ? 'success' : link.state === 'connecting' ? 'warning' : link.state === 'removed' ? 'danger' : 'idle'}
+                  pulse={link.state === 'connecting'}
+                  name={link.name}
+                  badge={osBadgeLabel(link.platform)}
+                  meta={link.state === 'online'
+                    ? [transportLabel(link.transport), link.rttMs !== undefined ? `${link.rttMs}ms` : ''].filter(Boolean).join(' · ')
+                    : link.state === 'connecting'
+                      ? t`连接中`
+                      : link.state === 'removed'
+                        ? t`已断开`
+                        : t`离线`}
+                  metaClass={link.state === 'online' ? rttToneClass(link.rttMs) : undefined}
+                  onClick={() => setSelectedKey(link.serverId)}
+                />
+              ))}
+            </div>
+          </div>
+        </aside>
+
+        <div className="flex min-w-0 flex-col gap-4">
+          {overviewTarget && (
+            <MachineOverview
+              target={overviewTarget}
+              telemetry={telemetry}
+              busy={busy === (activeLink ? activeLink.serverId : 'self')}
+              onRefreshTelemetry={refreshTelemetry}
+              onSaveSelfName={(name) => void run('self', () => api.updateSelfLinkName(name), t`无法保存服务器名称`)}
+              onInboundLevel={(level: LinkInboundLevel) => {
+                if (!activeLink) return;
+                void run(activeLink.serverId, () => api.updateLink(activeLink.serverId, { inbound: level !== 'off', inboundLevel: level }), t`无法保存`);
+              }}
+              onWebLogin={(webLogin) => {
+                if (!activeLink) return;
+                void run(activeLink.serverId, () => api.updateLink(activeLink.serverId, { webLogin }), t`无法保存`);
+              }}
+              onEdit={() => { if (activeLink) setEditing(activeLink); }}
+              onAudit={() => { if (activeLink) setAuditing(activeLink); }}
+              onRemove={() => { if (activeLink) void remove(activeLink); }}
+              onOpenServiceStatus={onOpenServiceStatus}
+              onNewSession={onNewSessionOnServer}
+              onOpenTerminal={onOpenTerminalOnServer}
+            />
+          )}
+
+          {sortedLinks.length === 0 && (
+            <div className="group-card rounded-card bg-elevated">
+              <EmptyState
+                icon={<IconLink />}
+                title={t`还没有互联的服务器`}
+                description={t`互联其他开发机或 Mac 后，可在这里统一查看状态并直接发起会话或终端。`}
+              >
+                <Button size="sm" variant="primary" onClick={() => setAddPickerOpen(true)}>
+                  <IconPlus /><Trans>添加服务器</Trans>
+                </Button>
+              </EmptyState>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <AddServerDialog open={addPickerOpen} onOpenChange={setAddPickerOpen} onChoose={chooseAddMethod} />
+      {dialog === 'browser' && <BrowserLinkDialog open onOpenChange={(open) => { if (!open) setDialog(undefined); }} />}
+      <SshLinkDialog open={dialog === 'ssh'} onOpenChange={(open) => setDialog(open ? 'ssh' : undefined)} />
+      <InviteDialog open={dialog === 'invite'} onOpenChange={(open) => setDialog(open ? 'invite' : undefined)} />
+      <JoinDialog open={dialog === 'join'} onOpenChange={(open) => setDialog(open ? 'join' : undefined)} onJoined={refresh} />
+      <EditLinkDialog link={editing} onOpenChange={(open) => { if (!open) setEditing(undefined); }} onSaved={refresh} />
+      <LinkAuditDialog link={auditing} onOpenChange={(open) => { if (!open) setAuditing(undefined); }} />
     </div>
-    {!removed && <SettingsRow
-      title={t`本机操作 ${link.name}`}
-      description={link.outbound ? t`可浏览对方目录并新建会话` : t`需在 ${link.name} 上开启`}
+  );
+}
+
+function SidebarMachineItem({
+  selected,
+  tone,
+  pulse,
+  name,
+  badge,
+  meta,
+  metaClass,
+  onClick,
+}: {
+  selected: boolean;
+  tone: 'success' | 'warning' | 'danger' | 'idle';
+  pulse?: boolean;
+  name: string;
+  badge?: string;
+  meta: string;
+  metaClass?: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={selected}
+      onClick={onClick}
+      className={cn(
+        'flex w-full items-start gap-2.5 rounded-control px-2.5 py-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus',
+        selected ? 'bg-active text-fg' : 'text-fg-2 hover:bg-hover hover:text-fg',
+      )}
     >
-      {link.outbound
-        ? <span className="text-sm text-fg-3"><Trans>已允许</Trans></span>
-        : link.webUrl
-          ? <Button size="sm" variant="ghost" asChild><a href={link.webUrl} target="_blank" rel="noreferrer"><IconExternalLink /><Trans>前往开启</Trans></a></Button>
-          : <span className="text-sm text-fg-3"><Trans>未允许</Trans></span>}
-    </SettingsRow>}
-    {!removed && <SettingsRow
-      title={t`${link.name} 操作本机`}
-      description={t`可浏览本机目录并新建会话；${link.name} 被他人控制时也会波及本机`}
+      <StatusDot tone={tone} pulse={pulse} className="mt-1.5 shrink-0" />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className={cn('min-w-0 flex-1 truncate text-sm', selected ? 'font-medium text-fg' : 'text-fg')}>{name}</span>
+          {badge && <span className="shrink-0 text-xs text-fg-4">{badge}</span>}
+        </span>
+        <span className={cn('truncate text-xs tabular-nums', metaClass ?? 'text-fg-4')}>{meta}</span>
+      </span>
+    </button>
+  );
+}
+
+function CompactMachineChip({
+  selected,
+  tone,
+  pulse,
+  name,
+  meta,
+  metaClass,
+  onClick,
+}: {
+  selected: boolean;
+  tone: 'success' | 'warning' | 'danger' | 'idle';
+  pulse?: boolean;
+  name: string;
+  meta: string;
+  metaClass?: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={selected}
+      onClick={onClick}
+      className={cn(
+        'inline-flex h-7 shrink-0 items-center gap-2 rounded-control px-2.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus',
+        selected
+          ? 'bg-active text-fg'
+          : 'bg-elevated text-fg-2 hover:bg-hover hover:text-fg',
+      )}
     >
-      <Switch checked={link.inbound} disabled={busy} onCheckedChange={onInbound} aria-label={t`允许 ${link.name} 操作本机`} />
-    </SettingsRow>}
-    {!removed && link.inbound && link.webLogin !== undefined && <SettingsRow
-      title={t`允许 ${link.name} 自动登录本机网页`}
-      description={t`对方可修改本机设置，关闭后自动登录的会话会失效`}
-    >
-      <Switch checked={link.webLogin} disabled={busy} onCheckedChange={onWebLogin} aria-label={t`允许 ${link.name} 自动登录本机网页`} />
-    </SettingsRow>}
-  </SettingsGroup>;
-}
-
-function LinkAuditDialog({ link, onOpenChange }: { link?: LinkInfo; onOpenChange: (open: boolean) => void }) {
-  const [audit, setAudit] = useState<LinkAuditEntry[]>();
-  const serverId = link?.serverId;
-  useEffect(() => {
-    setAudit(undefined);
-    if (!serverId) return;
-    const controller = new AbortController();
-    api.linkAudit(serverId, controller.signal).then(({ entries }) => setAudit(entries)).catch(() => { if (!controller.signal.aborted) setAudit([]); });
-    return () => controller.abort();
-  }, [serverId]);
-
-  return <Dialog open={Boolean(link)} onOpenChange={onOpenChange}>
-    <DialogContent size="content">
-      <DialogHeader><DialogTitle><Trans>{link?.name} 在本机的操作</Trans></DialogTitle></DialogHeader>
-      <DialogBody>
-        {audit === undefined ? <div className="flex justify-center py-6"><Spinner /></div>
-          : audit.length === 0 ? <p className="py-6 text-center text-sm text-fg-3"><Trans>没有记录</Trans></p>
-            : <ul className="flex flex-col gap-1.5">{audit.map((entry, index) => <li key={`${entry.at}-${index}`} className="flex items-baseline gap-2 text-xs">
-              <span className="w-14 shrink-0 font-mono text-fg-3">{entry.method}</span>
-              <span className={cn('min-w-0 flex-1 truncate font-mono', entry.status >= 400 ? 'text-danger' : 'text-fg-2')}>{entry.path}</span>
-              {entry.origin && <span className="shrink-0 truncate text-fg-3">{entry.origin}</span>}
-              <span className="shrink-0 text-fg-4">{timeAgo(entry.at)}</span>
-            </li>)}</ul>}
-      </DialogBody>
-    </DialogContent>
-  </Dialog>;
-}
-
-/** Formats one shell token safely when generating a copyable `riffet link ssh` command. */
-function shellArg(value: string): string {
-  return /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
-function SshLinkDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-  const { t } = useLingui();
-  const [host, setHost] = useState('');
-  const [remoteCommand, setRemoteCommand] = useState('');
-  const [allowIn, setAllowIn] = useState(false);
-  useEffect(() => { if (!open) { setHost(''); setRemoteCommand(''); setAllowIn(false); } }, [open]);
-
-  const target = host.trim() || 'user@devbox';
-  const parts = ['riffet', 'link', 'ssh', shellArg(target)];
-  if (allowIn) parts.push('--allow-in');
-  if (remoteCommand.trim()) parts.push('--remote-command', shellArg(remoteCommand.trim()));
-  const command = parts.join(' ');
-
-  return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent size="form">
-      <DialogHeader><DialogTitle><Trans>经 SSH 互联</Trans></DialogTitle></DialogHeader>
-      <DialogBody className="flex flex-col gap-4">
-        <Field label={t`SSH 目标`} hint={t`填写要连向的远端主机（例如 devbox），在能 SSH 到它的机器终端执行下面命令`}>
-          <Input value={host} onChange={(event) => setHost(event.target.value)} placeholder="user@devbox" className="font-mono" autoFocus />
-        </Field>
-        <Field label={t`远端 riffet 路径（可选）`} hint={t`仅在远端非交互 shell 找不到 riffet 时填写`}>
-          <Input value={remoteCommand} onChange={(event) => setRemoteCommand(event.target.value)} placeholder="/usr/local/bin/riffet" className="font-mono" />
-        </Field>
-        <label className="flex items-start justify-between gap-4">
-          <span className="flex flex-col gap-0.5">
-            <span className="text-sm font-medium text-fg"><Trans>允许远端操作发起命令的机器</Trans></span>
-            <span className="text-xs text-fg-3"><Trans>例如在 Mac 上运行并开启此项后，就能在 devbox 的网页里选择 Mac 目录；远端被控制时也会波及本机</Trans></span>
-          </span>
-          <Switch checked={allowIn} onCheckedChange={setAllowIn} aria-label={t`允许远端操作发起命令的机器`} />
-        </label>
-        <Field label={t`终端命令`} hint={t`命令会默认开启「本机操作远端」；断线重连需要免交互 SSH（密钥或 ssh-agent）`}>
-          <div className="flex items-center gap-1">
-            <Input readOnly value={command} className="font-mono text-xs" onFocus={(event) => event.currentTarget.select()} />
-            <CopyButton text={command} />
-          </div>
-        </Field>
-      </DialogBody>
-      <DialogFooter>
-        <Button onClick={() => onOpenChange(false)}><Trans>完成</Trans></Button>
-      </DialogFooter>
-    </DialogContent>
-  </Dialog>;
-}
-
-/** The address this page was opened at, unless it only works on this machine. */
-function defaultAddress(): string {
-  const { hostname, origin } = window.location;
-  return ['localhost', '127.0.0.1', '[::1]'].includes(hostname) ? '' : origin;
-}
-
-function isLoopbackUrl(value: string): boolean {
-  try {
-    const { hostname } = new URL(value.trim());
-    return ['localhost', '127.0.0.1', '::1', '[::1]'].includes(hostname);
-  } catch { return false; }
-}
-
-function InviteDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-  const { t } = useLingui();
-  const [inbound, setInbound] = useState(false);
-  const [url, setUrl] = useState(defaultAddress);
-  const [invite, setInvite] = useState<LinkInviteResult>();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  useEffect(() => { if (!open) { setInvite(undefined); setError(''); setInbound(false); setUrl(defaultAddress()); } }, [open]);
-  const loopbackWarning = isLoopbackUrl(url) ? t`另一台机器访问不到回环地址，请填内网/局域网 IP，或改用 SSH 互联` : undefined;
-  const generate = async () => {
-    setBusy(true); setError('');
-    try { setInvite(await api.createLinkInvite({ inbound, url: url.trim() })); }
-    catch (reason) { setError(errorMessage(reason, t`无法生成链接串`)); }
-    finally { setBusy(false); }
-  };
-  return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent size="form">
-      <DialogHeader><DialogTitle><Trans>生成链接串</Trans></DialogTitle></DialogHeader>
-      <DialogBody className="flex flex-col gap-4">
-        {!invite && <Field label={t`另一台服务器连到这里用的地址`} error={loopbackWarning}>
-          <Input value={url} onChange={(event) => setUrl(event.target.value)} placeholder="http://192.0.2.20:4337" className="font-mono" autoFocus />
-        </Field>}
-        {!invite && <InboundChoice inbound={inbound} onChange={setInbound} />}
-        {invite && <Field label={t`链接串`} hint={t`在另一台的「设置 › 多机互联 › 粘贴链接串」填入，5 分钟内有效，只能用一次`}>
-          <div className="flex items-start gap-1">
-            <Textarea readOnly value={invite.link} className="min-h-24 font-mono text-xs" onFocus={(event) => event.currentTarget.select()} />
-            <CopyButton text={invite.link} />
-          </div>
-        </Field>}
-        <FeedbackNotice scope="link-invite" message={error} tone="danger" />
-      </DialogBody>
-      <DialogFooter>
-        {invite ? <>
-          {!hostInfo().local && url.trim() && !loopbackWarning && <Button variant="ghost" asChild>
-            <a href={`http://127.0.0.1:4337${LINK_BROWSER_PAGES.join}#${new URLSearchParams({ invite: invite.link })}`}
-              target="_blank" rel="noreferrer"><Trans>在本机打开</Trans> · 127.0.0.1:4337</a>
-          </Button>}
-          <Button onClick={() => onOpenChange(false)}><Trans>完成</Trans></Button>
-        </>
-          : <Button variant="primary" busy={busy} disabled={!url.trim()} onClick={() => void generate()}><Trans>生成链接串</Trans></Button>}
-      </DialogFooter>
-    </DialogContent>
-  </Dialog>;
-}
-
-function JoinDialog({ open, onOpenChange, onJoined }: { open: boolean; onOpenChange: (open: boolean) => void; onJoined: () => void }) {
-  const { t } = useLingui();
-  const [text, setText] = useState('');
-  const [inbound, setInbound] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  useEffect(() => { if (!open) { setText(''); setError(''); setInbound(false); } }, [open]);
-  const join = async () => {
-    setBusy(true); setError('');
-    try { await api.joinLink({ link: text.trim(), inbound }); onJoined(); onOpenChange(false); }
-    catch (reason) { setError(errorMessage(reason, t`无法互联`)); }
-    finally { setBusy(false); }
-  };
-  return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent size="form">
-      <DialogHeader><DialogTitle><Trans>粘贴链接串</Trans></DialogTitle></DialogHeader>
-      <DialogBody className="flex flex-col gap-4">
-        <Field label={t`链接串`}>
-          <Textarea value={text} onChange={(event) => setText(event.target.value)} className="min-h-24 font-mono text-xs" placeholder="riffet-link:v1:…" autoFocus />
-        </Field>
-        <InboundChoice inbound={inbound} onChange={setInbound} />
-        <FeedbackNotice scope="link-join" message={error} tone="danger" />
-      </DialogBody>
-      <DialogFooter>
-        <Button variant="primary" busy={busy} disabled={!text.trim().startsWith('riffet-link:')} onClick={() => void join()}><Trans>互联</Trans></Button>
-      </DialogFooter>
-    </DialogContent>
-  </Dialog>;
-}
-
-function EditLinkDialog({ link, onOpenChange, onSaved }: { link?: LinkInfo; onOpenChange: (open: boolean) => void; onSaved: () => void }) {
-  const { t } = useLingui();
-  const [name, setName] = useState('');
-  const [alias, setAlias] = useState('');
-  const [note, setNote] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    if (!link) return;
-    setName(link.name);
-    setAlias(link.alias);
-    setNote(link.note ?? '');
-    setError('');
-  }, [link]);
-
-  const save = async () => {
-    if (!link) return;
-    setBusy(true); setError('');
-    try {
-      const change: LinkUpdateRequest = { name: name.trim(), alias: alias.trim(), note: note.trim() };
-      await api.updateLink(link.serverId, change);
-      onSaved();
-      onOpenChange(false);
-    } catch (reason) {
-      setError(errorMessage(reason, t`无法保存`));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return <Dialog open={Boolean(link)} onOpenChange={onOpenChange}>
-    <DialogContent size="form">
-      <DialogHeader><DialogTitle><Trans>编辑服务器</Trans></DialogTitle></DialogHeader>
-      <DialogBody className="flex flex-col gap-4">
-        <Field label={t`显示名称`} hint={link?.peerName ? t`对端自报：${link.peerName}；留空恢复对端名称` : t`仅在本机生效，重连后不会被覆盖`}>
-          <Input value={name} maxLength={LINK_BUDGET.nameChars} onChange={(event) => setName(event.target.value)} autoFocus />
-        </Field>
-        <Field label={t`短别名`} hint={t`本机唯一，用于多服务器标签与命令行寻址（小写字母、数字、. _ -）`}>
-          <Input value={alias} maxLength={LINK_BUDGET.aliasChars} onChange={(event) => setAlias(event.target.value)} className="font-mono" />
-        </Field>
-        <Field label={t`备注`} hint={t`仅在本机显示，方便区分多台机器`}>
-          <Input value={note} maxLength={LINK_BUDGET.noteChars} onChange={(event) => setNote(event.target.value)} placeholder={t`例如：iOS 构建机`} />
-        </Field>
-        <FeedbackNotice scope="link-edit" message={error} tone="danger" />
-      </DialogBody>
-      <DialogFooter>
-        <Button variant="ghost" onClick={() => onOpenChange(false)}><Trans>取消</Trans></Button>
-        <Button variant="primary" busy={busy} disabled={!alias.trim()} onClick={() => void save()}><Trans>保存</Trans></Button>
-      </DialogFooter>
-    </DialogContent>
-  </Dialog>;
+      <StatusDot tone={tone} pulse={pulse} className="shrink-0" />
+      <span className="max-w-36 truncate text-xs font-medium text-fg">{name}</span>
+      <span className={cn('text-xs tabular-nums', metaClass ?? 'text-fg-4')}>{meta}</span>
+    </button>
+  );
 }

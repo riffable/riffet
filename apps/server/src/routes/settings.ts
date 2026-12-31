@@ -253,6 +253,8 @@ export function registerSettingsRoutes(app: FastifyInstance, deps: RouteDeps): v
     scheduleCompaction(stateDir,scheduled);
     return storage.report();
   });
+  // Read-only health summary safe to serve over a server link (no process command lines, clients or routes).
+  app.get('/api/system/summary',async()=>monitor.summary());
   // A pane of a conversation the client cannot decode (a plugin Agent for a client without `plugin-agents`) is listed without it.
   app.get('/api/system/monitor',async(request)=>{
     const snapshot=await monitor.snapshot();

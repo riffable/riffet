@@ -16,6 +16,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Android canvas reads with only a wait time now watch the whole screen for changes or return immediately when no previous frame is available. Delegated screenshots omit file IDs so agents can identify the frame ID for taps. A small change near a visual tap can trigger a fresh screenshot sooner.
 - When Android web games expose only browser controls, callers can specify the app and canvas area for an Agent to use screenshots for taps.
 - Web can grant a called Agent first-turn access to read and tap the Android main screen. Resumed practice keeps its original round limit. Android can check the entry button, page and round number. After the limit it accepts only verified exit buttons. Agents can see when the Android screen plugin is enabled but inactive. A handoff ends the called Agent’s screen access.
+- In voice calls, compatible speech plugins can keep the same voice across sentences while an answer is still coming in.
 - Read-aloud keeps technical symbols such as C# and words after formatted links. In Chinese answers it reads byte transfer rates such as 125 MB/s as an amount per second.
 - Read-aloud preserves paragraphs, headings and list breaks so compatible speech providers can pace them differently.
 - Read-aloud keeps consecutive sentences together on streaming voices. Compatible providers can keep the same voice context throughout a reply.
@@ -25,6 +26,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - iPhone opens conversations that are not cached yet, and keeps the current conversation open after a network channel reconnects.
 - File paths in messages only appear clickable on Web and mobile when the file can actually be previewed. Missing or unresolvable names stay plain text instead of opening an empty error panel.
 - Studio now preserves scroll and cursor position when jumping to declarations and returning to tabs, previews Android XML drawables (including `@color/*` resolution) and rich files, and adds `Cmd/Ctrl+Hover` previews, in-place multi-definition peek, `⌘F12` file structure, sticky scroll, XML/region/indent folding, inline color swatches and Git hunk revert, pinnable/draggable tabs, resizable split editing, multi-tab Find results, breadcrumb folder menus, and Android XML class / TypeScript path-alias navigation.
+- Web Server Links settings now uses a responsive master-detail console listing this server alongside linked peers with heartbeat latency, live load/memory/event-loop/workload cards, hardware and toolchain details, quick terminal and new-session actions, and four-tier inbound access control (`off` / `read` / `chat` / `full`).
 
 ### Fixes
 

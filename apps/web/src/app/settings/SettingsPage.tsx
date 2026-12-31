@@ -64,6 +64,8 @@ export interface SettingsSurfaceProps {
   onError: (message: string) => void;
   providerTarget?: ProviderSettingsTarget;
   onProviderTargetHandled?: (token: number) => void;
+  onNewSessionOnServer?: (serverId: string) => void;
+  onOpenTerminalOnServer?: (serverId: string) => void;
 }
 
 interface PageProps extends SettingsSurfaceProps {
@@ -164,6 +166,8 @@ function SettingsSectionBody({
   onBackendsDirtyChange,
   onFilesDirtyChange,
   onBusyChange,
+  onNewSessionOnServer,
+  onOpenTerminalOnServer,
 }: {
   section: SettingsSection;
   sectionVisit: number;
@@ -182,6 +186,8 @@ function SettingsSectionBody({
   onBackendsDirtyChange: (dirty: boolean) => void;
   onFilesDirtyChange: (dirty: boolean) => void;
   onBusyChange: (busy: boolean) => void;
+  onNewSessionOnServer?: (serverId: string) => void;
+  onOpenTerminalOnServer?: (serverId: string) => void;
 }) {
   return (
     <div key={`${section}:${sectionVisit}`} className={sectionEnter}>
@@ -221,7 +227,13 @@ function SettingsSectionBody({
       {section === 'connection' && <ConnectionSection onLogout={onLogout} onOpenShares={() => void onSelectSection('shares')} />}
       {section === 'shares' && <SharesSection />}
       {section === 'devices' && <DevicesSection settings={settings} onSaved={onSettingsChanged} />}
-      {section === 'links' && <LinksSection />}
+      {section === 'links' && (
+        <LinksSection
+          onOpenServiceStatus={() => void onSelectSection('service')}
+          onNewSessionOnServer={onNewSessionOnServer}
+          onOpenTerminalOnServer={onOpenTerminalOnServer}
+        />
+      )}
       {section === 'webhooks' && <WebhooksSection />}
       {section === 'channels' && <ChannelsSection />}
       {section === 'service' && <div className="flex flex-col gap-6"><ReclaimSection settings={settings} onSaved={onSettingsChanged} onError={onError} /><Suspense fallback={sectionFallback}><ServiceStatusSection /></Suspense></div>}
@@ -250,6 +262,8 @@ export function SettingsDialog({
   onError,
   providerTarget,
   onProviderTargetHandled,
+  onNewSessionOnServer,
+  onOpenTerminalOnServer,
 }: DialogProps) {
   const { t } = useLingui();
   const {
@@ -336,6 +350,8 @@ export function SettingsDialog({
                 onBackendsDirtyChange={setBackendsDirty}
                 onFilesDirtyChange={setFilesDirty}
                 onBusyChange={setSectionBusy}
+                onNewSessionOnServer={onNewSessionOnServer}
+                onOpenTerminalOnServer={onOpenTerminalOnServer}
               />
               </SettingsPinnedSlot.Provider>
             </div>
@@ -366,6 +382,8 @@ export function SettingsPage({
   onError,
   providerTarget,
   onProviderTargetHandled,
+  onNewSessionOnServer,
+  onOpenTerminalOnServer,
 }: PageProps) {
   const { t } = useLingui();
   const {
@@ -443,6 +461,8 @@ export function SettingsPage({
       onBackendsDirtyChange={setBackendsDirty}
       onFilesDirtyChange={setFilesDirty}
       onBusyChange={setSectionBusy}
+      onNewSessionOnServer={onNewSessionOnServer}
+      onOpenTerminalOnServer={onOpenTerminalOnServer}
     />
   );
 

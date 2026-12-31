@@ -118,6 +118,8 @@ export interface LinkInfo {
   verificationCode: string;
   createdAt: string;
   lastConnectedAt?: string;
+  /** Most recent HTTP/2 heartbeat round-trip time in milliseconds, when online. */
+  rttMs?: number;
   /** Why the last attempt to reach the other server failed. */
   lastError?: string;
 }

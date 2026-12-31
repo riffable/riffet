@@ -611,8 +611,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     return Boolean(await createNative({ ...(target ? { projectId: target.id } : { projectless: true }), title: item.title, prompt, attachments: [], context: [], backendId: item.assignee.backendId, ...run(item.assignee), workItemId: item.id, follow: false }));
   };
   const { projectAction, addProject, startSessionInDirectory, startIsolatedDirectory, openWorktreeProject, onWorktreeMerged, chooseSessionDirectory } = useProjectActions({ project, loadBootstrap, selectProject });
-  const selectHomeServer = useCallback((targetServerId: string) => {
-    if (targetServerId === homeServerId) return;
+  const openNewSessionOnServer = useCallback((targetServerId: string) => {
     const owned = recentDirectories.filter((item) => !item.archivedAt && (serverOfObject(item.id) ?? '') === targetServerId);
     if (owned.length > 0) {
       setPickedServerId('');
@@ -631,7 +630,11 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       setPickedServerId(targetServerId);
       ui.set({ sessionDirectoryOpen: true, sessionDirectoryServer: targetServerId, mobileSidebar: false });
     });
-  }, [homeServerId, recentDirectories, selectProject, projectlessTasks, selectNoProject, chooseSessionDirectory, nav, ui]);
+  }, [recentDirectories, selectProject, projectlessTasks, selectNoProject, chooseSessionDirectory, nav, ui]);
+  const selectHomeServer = useCallback((targetServerId: string) => {
+    if (targetServerId === homeServerId) return;
+    openNewSessionOnServer(targetServerId);
+  }, [homeServerId, openNewSessionOnServer]);
   /** Opens a plugin task from its details page: its project, then the sidebar view that lists that provider's tasks (as a command's `task` result does). */
   const openPluginTask = useCallback((task: Task) => {
     const target = projects.find((entry) => entry.id === task.projectId);
@@ -644,6 +647,18 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     });
   }, [projects, viewCatalog, selectProject, ui]);
   const { createShell, openShell, toggleTerminal, closeTerminal } = useTerminalActions();
+  const openTerminalOnServer = useCallback((targetServerId: string) => {
+    const owned = recentDirectories.filter((item) => !item.archivedAt && (serverOfObject(item.id) ?? '') === targetServerId);
+    if (owned.length > 0) {
+      const target = owned[0]!;
+      setPickedServerId('');
+      void selectProject(target).then((moved) => {
+        if (moved) void createShell({ projectId: target.id });
+      });
+      return;
+    }
+    openNewSessionOnServer(targetServerId);
+  }, [recentDirectories, selectProject, createShell, openNewSessionOnServer]);
   /** The 助理's directory and quick chats have no shells. */
   const shellsAllowed = Boolean(project) && !quickChat && !isAssistantProject(project);
   const panelShells = useMemo(() => (shellsAllowed ? {
@@ -986,6 +1001,8 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     onError: pushError,
     ...(pendingProviderTarget ? { providerTarget: pendingProviderTarget } : {}),
     onProviderTargetHandled: (token: number) => ui.clearProviderTarget(token),
+    onNewSessionOnServer: openNewSessionOnServer,
+    onOpenTerminalOnServer: openTerminalOnServer,
   };
 
   let content: ReactNode;

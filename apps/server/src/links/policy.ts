@@ -122,6 +122,7 @@ const RULES: readonly Rule[] = [
   { path: '/api/integrations/:id/commands/:name', methods: ['POST'], policy: 'serve' },
   { path: '/api/integrations/:id/queries/:name', methods: ['POST'], policy: 'serve' },
   { path: '/api/integrations/:id/channels/:name', methods: READ, policy: 'serve' },
+  { path: '/api/system/summary', methods: READ, policy: 'serve' },
   { path: '/health', methods: READ, policy: 'serve' },
 
   // Everything else on this server is configured in its own web app, or belongs to whoever uses the entry server.

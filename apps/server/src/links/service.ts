@@ -51,6 +51,8 @@ interface Live {
   lastError?: string;
   pinger?: NodeJS.Timeout;
   missedPings: number;
+  /** Most recent HTTP/2 heartbeat round-trip time in milliseconds. */
+  rttMs?: number;
   /** Bumped whenever the tunnels are torn down, so a dial that was awaiting something can tell it is stale. */
   epoch: number;
 }
@@ -543,6 +545,7 @@ export class LinkService {
       ...(webPort ? { localWebUrl: `http://${webHost(alias, record.serverId)}:${webPort}/` } : {}),
       verificationCode: linkVerificationCode(this.identity.fingerprint, record.peerFingerprint),
       createdAt: record.createdAt, ...(record.lastConnectedAt ? { lastConnectedAt: record.lastConnectedAt } : {}),
+      ...(state === 'online' && live?.rttMs !== undefined ? { rttMs: live.rttMs } : {}),
       ...(live?.lastError && state !== 'online' ? { lastError: live.lastError } : {}),
     };
   }
@@ -659,9 +662,11 @@ export class LinkService {
     if (live.client && live.client !== session) live.client.destroy();
     live.client = session;
     live.missedPings = 0;
+    delete live.rttMs;
     const lost = () => {
       if (live.client !== session) return;
       delete live.client;
+      delete live.rttMs;
       clearTimeout(live.pinger);
       this.dropTunnels(serverId);
     };
@@ -671,21 +676,36 @@ export class LinkService {
     clearTimeout(live.pinger);
     // Node calls back an unanswered ping only once ten are outstanding, so each tick checks for the answer itself.
     let awaiting = false;
+    const sendPing = () => {
+      if (session.destroyed || live.client !== session) return false;
+      if (awaiting) {
+        if (++live.missedPings >= LINK_BUDGET.missedPings) { session.destroy(); return false; }
+        return true;
+      }
+      awaiting = true;
+      const startedAt = performance.now();
+      try {
+        session.ping((error) => {
+          awaiting = false;
+          if (error || session.destroyed || live.client !== session) return;
+          live.missedPings = 0;
+          live.rttMs = Math.max(0, Math.round(performance.now() - startedAt));
+        });
+      } catch {
+        session.destroy();
+        return false;
+      }
+      return true;
+    };
     const schedulePing = () => {
       live.pinger = setTimeout(() => {
-        if (session.destroyed || live.client !== session) return;
-        if (awaiting) {
-          if (++live.missedPings >= LINK_BUDGET.missedPings) { session.destroy(); return; }
-        } else {
-          awaiting = true;
-          try { session.ping(error => { awaiting = false; if (!error) live.missedPings = 0; }); }
-          catch { session.destroy(); return; }
-        }
+        if (!sendPing()) return;
         schedulePing();
       }, jitteredPingIntervalMs(LINK_BUDGET.pingMs));
       live.pinger.unref();
     };
-    schedulePing();
+    // Measure an initial RTT right after the session attaches so the settings page shows latency immediately.
+    if (sendPing()) schedulePing();
   }
 
   /** Serves the peer's requests on a tunnel where this side is the HTTP/2 server. */
@@ -867,6 +887,7 @@ export class LinkService {
     clearTimeout(live.pinger);
     live.client?.destroy();
     delete live.client;
+    delete live.rttMs;
     for (const session of live.served) session.destroy();
     live.served.clear();
     for (const stream of live.streams) stream.destroy();

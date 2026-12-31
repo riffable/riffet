@@ -174,3 +174,55 @@ export interface ServiceMonitorSnapshot {
   /** Clients that reported in the last six hours (§4), most recent first. */
   clients?: ClientMetrics[];
 }
+/** A lightweight 10-second sample returned by `GET /api/system/summary` for cross-server sparklines. */
+export interface ServerHealthSample {
+  at: number;
+  cpuPercent: number;
+  rssBytes: number;
+  loopLagMs: number;
+  load1: number;
+}
+/**
+ * `GET /api/system/summary`: read-only health and workload summary of a server.
+ * Safe to forward over a server link (`links/policy.ts`: `serve`), deliberately omitting
+ * process command lines, connected clients, route rankings and cache internals.
+ */
+export interface ServerHealthSummary {
+  generatedAt: string;
+  process: {
+    version: string;
+    nodeVersion: string;
+    platform: string;
+    arch: string;
+    uptimeSec: number;
+    cpuPercent: number;
+    rssBytes: number;
+    heapUsedBytes: number;
+    heapTotalBytes: number;
+    profile?: 'full' | 'lite';
+  };
+  host: {
+    hostname: string;
+    cpuModel: string;
+    cpuCount: number;
+    loadAvg: [number, number, number];
+    totalMemBytes: number;
+    freeMemBytes: number;
+    uptimeSec: number;
+  };
+  pressure?: {
+    memory: 'normal' | 'warning' | 'critical';
+    cpu: 'normal' | 'warning' | 'critical';
+  };
+  eventLoop: {
+    recentLagMs: number;
+    p99Ms: number;
+    utilization: number;
+    stalls: number;
+  };
+  connections: { eventStreams: number; terminalSockets: number };
+  terminals: { total: number; live: number };
+  sessions: { total: number; running: number; waiting: number };
+  /** Oldest first, at most the last 10 minutes. */
+  series: ServerHealthSample[];
+}

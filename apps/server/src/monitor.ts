@@ -9,11 +9,13 @@ import { SERVER_VERSION } from './version.js';
 import type { SystemPressureSnapshot } from './memory/pressure-monitor.js';
 import type { Store } from './store.js';
 import type { TerminalService } from './terminal/index.js';
-import type { AgentProcessReport, ClientCacheSample, ClientMetrics, ClientMetricsPlatform, ClientMetricsSample, ServerResourceSummary, ServiceMonitorSample, ServiceMonitorSnapshot, ServiceProcess, ServiceRouteStat } from '../../../packages/contracts/src/index.js';
+import type { AgentProcessReport, ClientCacheSample, ClientMetrics, ClientMetricsPlatform, ClientMetricsSample, ServerHealthSummary, ServerResourceSummary, ServiceMonitorSample, ServiceMonitorSnapshot, ServiceProcess, ServiceRouteStat } from '../../../packages/contracts/src/index.js';
 
 const SAMPLE_MS = 10_000;
 /** 30 minutes of samples. */
 const SERIES_LENGTH = 180;
+/** Ten minutes of lightweight samples for cross-server health summaries. */
+const SUMMARY_SERIES_LENGTH = 60;
 const LATENCIES_KEPT = 1000;
 const ROUTE_LATENCIES_KEPT = 100;
 const TOP_ROUTES = 8;
@@ -122,41 +124,88 @@ export class ServiceMonitor {
     this.bucket = { requests: 0, errors: 0, totalMs: 0, since: Date.now() };
   }
 
-  async snapshot(): Promise<ServiceMonitorSnapshot> {
-    const now = Date.now(), memory = process.memoryUsage(), cores = cpus();
+  /** Shared core readings used by both the full local snapshot and the link-safe health summary. */
+  private coreReadings(now: number) {
+    const memory = process.memoryUsage(), cores = cpus();
     // Before the first sample, the share since start-up.
     const last = this.series.at(-1);
     const cpuPercent = last?.cpuPercent ?? (() => { const used = process.cpuUsage(this.cpu); return round((used.user + used.system) / 1000 / Math.max(1, performance.now() - this.cpuAt) * 100); })();
+    const counts = this.deps.store.stateCounts();
+    const sessions = (...states: string[]) => states.reduce((sum, state) => sum + (counts.sessions[state] ?? 0), 0);
+    const terminalsTotal = Object.values(counts.terminals).reduce((sum, n) => sum + n, 0);
+    const [load1, load5, load15] = loadavg() as [number, number, number];
+    const loop = loopHealth();
+    return {
+      generatedAt: new Date(now).toISOString(),
+      memory,
+      cpuPercent,
+      host: {
+        hostname: hostname(), cpuModel: cores[0]?.model.trim() ?? '', cpuCount: cores.length,
+        loadAvg: [round(load1), round(load5), round(load15)] as [number, number, number],
+        totalMemBytes: totalmem(), freeMemBytes: freemem(), uptimeSec: Math.round(uptime()),
+      },
+      eventLoop: loop,
+      connections: { eventStreams: this.deps.streams.size, terminalSockets: this.deps.terminal.viewerCount() },
+      // A detached terminal still has its tmux session; only an exited one is gone.
+      terminals: { total: terminalsTotal, live: terminalsTotal - (counts.terminals.exited ?? 0) },
+      // "Running" as the web title counts it: a turn in flight, including its start and cancellation.
+      sessions: { total: Object.values(counts.sessions).reduce((sum, n) => sum + n, 0), running: sessions('starting', 'running', 'cancelling'), waiting: sessions('waiting') },
+    };
+  }
+
+  /** Lightweight read-only summary safe to serve over a server link (no process command lines, clients or routes). */
+  summary(): ServerHealthSummary {
+    const core = this.coreReadings(Date.now());
+    const pressure = this.deps.pressure?.();
+    return {
+      generatedAt: core.generatedAt,
+      process: {
+        version: SERVER_VERSION, nodeVersion: process.version, platform: process.platform, arch: process.arch,
+        uptimeSec: Math.round(process.uptime()), cpuPercent: core.cpuPercent,
+        rssBytes: core.memory.rss, heapUsedBytes: core.memory.heapUsed, heapTotalBytes: core.memory.heapTotal,
+        ...(this.deps.profile ? { profile: this.deps.profile } : {}),
+      },
+      host: core.host,
+      ...(pressure ? { pressure } : {}),
+      eventLoop: {
+        recentLagMs: core.eventLoop.recentLagMs, p99Ms: core.eventLoop.p99Ms,
+        utilization: core.eventLoop.utilization, stalls: core.eventLoop.stalls,
+      },
+      connections: core.connections,
+      terminals: core.terminals,
+      sessions: core.sessions,
+      series: this.series.slice(-SUMMARY_SERIES_LENGTH).map(({ at, cpuPercent, rssBytes, loopLagMs, load1 }) => ({
+        at, cpuPercent, rssBytes, loopLagMs, load1,
+      })),
+    };
+  }
+
+  async snapshot(): Promise<ServiceMonitorSnapshot> {
+    const now = Date.now();
+    const core = this.coreReadings(now);
     const recent = this.series.slice(-6);
     const perMinute = recent.length
       ? Math.round(recent.reduce((sum, sample) => sum + sample.requests, 0) / recent.length * (60_000 / SAMPLE_MS))
       : Math.round(this.bucket.requests * 60_000 / Math.max(1_000, now - this.bucket.since));
     const topRoutes: ServiceRouteStat[] = [...this.routes.values()].sort((a, b) => b.count - a.count).slice(0, TOP_ROUTES)
       .map(tally => ({ method: tally.method, route: tally.route, count: tally.count, errors: tally.errors, avgMs: round(tally.totalMs / tally.count), p95Ms: tally.latencies.p95() }));
-    const counts = this.deps.store.stateCounts();
     const agentProcesses = this.deps.agentProcesses?.();
-    const sessions = (...states: string[]) => states.reduce((sum, state) => sum + (counts.sessions[state] ?? 0), 0);
-    const terminalsTotal = Object.values(counts.terminals).reduce((sum, n) => sum + n, 0);
-    const [load1, load5, load15] = loadavg() as [number, number, number];
     const caches = this.deps.caches?.();
     return {
-      generatedAt: new Date(now).toISOString(),
+      generatedAt: core.generatedAt,
       process: {
         pid: process.pid, version: SERVER_VERSION, nodeVersion: process.version, platform: process.platform, arch: process.arch,
         startedAt: new Date(this.startedAt).toISOString(), uptimeSec: Math.round(process.uptime()),
-        cpuPercent, rssBytes: memory.rss, heapUsedBytes: memory.heapUsed, heapTotalBytes: memory.heapTotal, externalBytes: memory.external,
+        cpuPercent: core.cpuPercent, rssBytes: core.memory.rss, heapUsedBytes: core.memory.heapUsed, heapTotalBytes: core.memory.heapTotal, externalBytes: core.memory.external,
         ...(this.deps.profile ? { profile: this.deps.profile } : {}),
       },
-      host: { hostname: hostname(), cpuModel: cores[0]?.model.trim() ?? '', cpuCount: cores.length, loadAvg: [round(load1), round(load5), round(load15)],
-        totalMemBytes: totalmem(), freeMemBytes: freemem(), uptimeSec: Math.round(uptime()) },
-      eventLoop: loopHealth(),
+      host: core.host,
+      eventLoop: core.eventLoop,
       requests: { total: this.total, inFlight: this.inFlight, perMinute, avgMs: this.total ? round(this.totalMs / this.total) : 0, p95Ms: this.latencies.p95(),
         byStatus: { ...this.byStatus }, topRoutes },
-      connections: { eventStreams: this.deps.streams.size, terminalSockets: this.deps.terminal.viewerCount() },
-      // A detached terminal still has its tmux session; only an exited one is gone.
-      terminals: { total: terminalsTotal, live: terminalsTotal - (counts.terminals.exited ?? 0) },
-      // "Running" as the web title counts it: a turn in flight, including its start and cancellation.
-      sessions: { total: Object.values(counts.sessions).reduce((sum, n) => sum + n, 0), running: sessions('starting', 'running', 'cancelling'), waiting: sessions('waiting') },
+      connections: core.connections,
+      terminals: core.terminals,
+      sessions: core.sessions,
       series: [...this.series],
       processes: await this.processes(),
       ...(this.deps.resources ? {

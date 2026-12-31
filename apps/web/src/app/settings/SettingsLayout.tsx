@@ -78,7 +78,7 @@ export function SettingsGroup({ title, action, note, children, loading }: { titl
         {title && <h3 className="text-sm font-semibold text-fg">{title}</h3>}
         {action}
       </div>}
-      <div ref={body} aria-busy={loading || undefined} style={loading && settledHeight.current ? { minHeight: settledHeight.current } : undefined} className={settingsCardClass}>
+      <div ref={body} aria-busy={loading || undefined} style={loading && settledHeight.current ? { minHeight: settledHeight.current } : undefined} className={cn(settingsCardClass, 'flex-1')}>
         {loading ? <div className="flex flex-1 items-center justify-center py-6"><Spinner /></div> : children}
       </div>
       {note && <p className="mt-2 text-xs text-fg-3">{note}</p>}

@@ -164,6 +164,26 @@ describe('server links', () => {
     expect(((await forged.json()) as { servers?: unknown[] }).servers).toHaveLength(2);
   });
 
+  it('serves the read-only health summary and heartbeat rtt over the link while keeping full monitor denied', async () => {
+    expect(classifyLinkRoute('GET', '/api/system/summary')).toBe('serve');
+    expect(classifyLinkRoute('GET', '/api/system/monitor')).toBe('deny');
+    await until(async () => typeof (await a.call<{ links: Array<{ rttMs?: number }> }>('GET', '/api/links')).body.links[0]?.rttMs === 'number');
+    const summary = await a.call<Record<string, unknown>>('GET', `/api/servers/${b.serverId}/system/summary`);
+    expect(summary.status).toBe(200);
+    expect(summary.body).toMatchObject({
+      process: expect.objectContaining({ version: expect.any(String), nodeVersion: expect.any(String) }),
+      host: expect.objectContaining({ cpuCount: expect.any(Number), totalMemBytes: expect.any(Number) }),
+      sessions: expect.objectContaining({ total: expect.any(Number), running: expect.any(Number), waiting: expect.any(Number) }),
+      terminals: expect.objectContaining({ total: expect.any(Number), live: expect.any(Number) }),
+    });
+    expect(summary.body).not.toHaveProperty('processes');
+    expect(summary.body).not.toHaveProperty('clients');
+    expect(summary.body).not.toHaveProperty('requests');
+    expect(summary.body).not.toHaveProperty('caches');
+    const monitor = await a.call('GET', `/api/servers/${b.serverId}/system/monitor`);
+    expect([monitor.status, monitor.body.error?.code]).toEqual([403, 'LINK_FORBIDDEN']);
+  });
+
   it('forwards requests to the peer and records its writes there', async () => {
     const projects = await a.call<unknown[]>('GET', `/api/servers/${b.serverId}/projects`);
     expect(projects.status).toBe(200);
