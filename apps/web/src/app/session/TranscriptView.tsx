@@ -1020,7 +1020,7 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
         />
       )}
       {seeking && (
-        <div role="status" className="absolute left-1/2 top-3 z-10 inline-flex h-7 -translate-x-1/2 items-center gap-1.5 rounded-full border border-line bg-elevated/95 px-3 text-xs text-fg-2 shadow-soft backdrop-blur">
+        <div role="status" className="absolute left-1/2 top-3 z-10 inline-flex h-7 -translate-x-1/2 items-center gap-1.5 rounded-full bg-elevated/95 px-3 text-xs text-fg-2 shadow-soft ring-[0.5px] ring-line-strong backdrop-blur">
           <Spinner className="size-3.5" /><Trans>正在定位…</Trans>
         </div>
       )}
@@ -1030,7 +1030,7 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
         <button
           type="button"
           onClick={jumpToConfirmation}
-          className="absolute bottom-[calc(3rem+var(--composer-overlay-h,0px))] left-1/2 z-10 inline-flex h-9 max-md:bottom-[calc(4rem+var(--composer-overlay-h,0px))] max-md:h-11 -translate-x-1/2 items-center gap-1.5 rounded-full border border-warning/30 bg-elevated/95 px-3 text-xs font-medium text-fg-2 shadow-soft backdrop-blur transition-colors hover:text-fg"
+          className="absolute bottom-[calc(3rem+var(--composer-overlay-h,0px))] left-1/2 z-10 inline-flex h-9 max-md:bottom-[calc(4rem+var(--composer-overlay-h,0px))] max-md:h-11 -translate-x-1/2 items-center gap-1.5 rounded-full bg-elevated/95 px-3 text-xs font-medium text-fg-2 shadow-soft ring-[0.5px] ring-warning/35 backdrop-blur transition-colors hover:text-fg"
         >
           {pendingConfirmationCount > 1 ? t`${pendingConfirmationCount} 项待确认` : t`需要确认`} · <Trans>查看</Trans>
         </button>
@@ -1041,7 +1041,7 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
         aria-hidden={atBottom}
         onClick={scrollToBottom}
         className={cn(
-          'absolute bottom-[calc(0.75rem+var(--composer-overlay-h,0px))] left-1/2 z-10 inline-flex h-7 max-md:h-11 -translate-x-1/2 items-center gap-1.5 rounded-full border border-line bg-elevated/95 px-3 text-xs font-medium text-fg-2 shadow-soft backdrop-blur transition-[opacity,transform] duration-[var(--duration-base)] ease-out-soft hover:text-fg',
+          'absolute bottom-[calc(0.75rem+var(--composer-overlay-h,0px))] left-1/2 z-10 inline-flex h-7 max-md:h-11 -translate-x-1/2 items-center gap-1.5 rounded-full bg-elevated/95 px-3 text-xs font-medium text-fg-2 shadow-soft ring-[0.5px] ring-line-strong backdrop-blur transition-[opacity,transform] duration-[var(--duration-base)] ease-out-soft hover:text-fg',
           atBottom ? 'pointer-events-none translate-y-2 opacity-0' : 'translate-y-0 opacity-100',
         )}
       >

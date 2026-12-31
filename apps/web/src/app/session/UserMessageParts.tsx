@@ -25,7 +25,7 @@ export function UserMessageQuotes({ quotes }: { quotes: readonly string[] }) {
           <PopoverTrigger asChild>
             <button
               type="button"
-              className="inline-flex min-h-7 max-w-full items-start gap-2 rounded-control border border-line bg-subtle/60 px-2.5 py-1.5 text-left text-xs text-fg-3 transition-colors hover:bg-hover hover:text-fg-2 focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-hover no-hover:min-h-11"
+              className="inline-flex min-h-7 max-w-full items-start gap-2 rounded-control bg-subtle/60 px-2.5 py-1.5 text-left text-xs text-fg-3 transition-colors hover:bg-hover hover:text-fg-2 focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-hover no-hover:min-h-11"
             >
               <span aria-hidden className="mt-0.5 h-3.5 w-0.5 shrink-0 rounded-full bg-line-strong" />
               <IconTextQuote aria-hidden className="mt-0.5 size-3 shrink-0 text-fg-4" />

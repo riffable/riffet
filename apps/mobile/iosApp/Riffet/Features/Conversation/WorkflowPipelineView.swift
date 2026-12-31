@@ -135,7 +135,7 @@ struct WorkflowRunCardView: View {
             .padding(.horizontal, RiffetMetrics.groupInset)
             .contentShape(Rectangle())
             .dockSurface()
-            .overlay(shape.strokeBorder(waitingCount > 0 ? palette.warning.opacity(0.45) : .clear, lineWidth: 1))
+            .overlay(shape.strokeBorder(waitingCount > 0 ? palette.warning.opacity(0.45) : .clear, lineWidth: 0.5))
         }
         .buttonStyle(.plain)
     }
@@ -408,7 +408,7 @@ struct WorkflowRunSheet: View {
         }
         .padding(RiffetMetrics.groupGap)
         .background(palette.bgMuted, in: shape)
-        .overlay(shape.strokeBorder(needsDecision ? palette.warning.opacity(0.45) : palette.line, lineWidth: 1))
+        .overlay(shape.strokeBorder(needsDecision ? palette.warning.opacity(0.45) : .clear, lineWidth: 0.5))
         .contentShape(shape)
         .onTapGesture {
             if let seatSessionId { onOpenSession(seatSessionId) }

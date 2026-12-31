@@ -243,7 +243,7 @@ internal fun WorkflowRunCard(
             .heightIn(min = metrics.buttonHeight)
             .clip(shape)
             .background(colors.bgMuted)
-            .border(1.dp, if (waitingCount > 0) colors.warning.copy(alpha = 0.45f) else colors.lineSoft, shape)
+            .then(if (waitingCount > 0) Modifier.border(metrics.hairlineWidth / 2, colors.warning.copy(alpha = 0.45f), shape) else Modifier)
             .clickable(role = Role.Button, onClick = onOpen)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -469,7 +469,7 @@ private fun WorkflowStepCard(
             .fillMaxWidth()
             .clip(shape)
             .background(colors.bgMuted)
-            .border(1.dp, if (needsDecision) colors.warning.copy(alpha = 0.55f) else colors.lineSoft, shape)
+            .then(if (needsDecision) Modifier.border(metrics.hairlineWidth / 2, colors.warning.copy(alpha = 0.55f), shape) else Modifier)
             .clickable(enabled = sessionId != null, role = Role.Button) {
                 sessionId?.let(onOpenSession)
             }

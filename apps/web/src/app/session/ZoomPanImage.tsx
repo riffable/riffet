@@ -327,7 +327,7 @@ export function ZoomPanImage({ src, alt, tone = 'surface', className, imgRef, in
         <div
           className={cn(
             'absolute bottom-3 no-hover:hidden left-1/2 flex -translate-x-1/2 items-center gap-0.5 rounded-lg p-0.5 text-xs tabular-nums mb-[env(safe-area-inset-bottom,0px)]',
-            overlay ? 'bg-black/70 text-white/85 ring-1 ring-white/10 backdrop-blur-md' : 'border border-line bg-popover/95 text-fg-2 shadow-soft backdrop-blur-md',
+            overlay ? 'bg-black/70 text-white/85 ring-[0.5px] ring-white/12 backdrop-blur-md' : 'bg-popover/95 text-fg-2 shadow-soft ring-[0.5px] ring-line-strong backdrop-blur-md',
           )}
         >
           <Tip label={t`缩小 · ${shortcutLabel('')}滚轮`} kbd="−" side="top">

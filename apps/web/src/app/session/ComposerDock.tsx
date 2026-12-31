@@ -248,9 +248,9 @@ export function QueueDock({ runs, running, offline, waitingForConfig, configWait
       <div className="flex min-h-11 min-w-0 shrink-0 items-center gap-1 rounded-control px-1.5 py-1 md:min-h-9 md:gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {showLead && <IconMessagesSquare className="size-3.5 shrink-0 text-fg-4" />}
-          {attachments.length > 0 && <span className="flex min-w-0 max-w-[35%] items-center gap-1 overflow-hidden md:max-w-none md:gap-2">
+          {attachments.length > 0 && <span className="flex min-w-0 max-w-[35%] items-center gap-1 overflow-hidden p-[0.5px] md:max-w-none md:gap-2">
             {attachments.map((id) => (
-              <img key={id} src={attachmentPath(id, run.sessionId)} alt="" className="size-6 min-w-0 rounded-small border border-line object-cover" />
+              <img key={id} src={attachmentPath(id, run.sessionId)} alt="" className="size-6 min-w-0 rounded-small object-cover ring-[0.5px] ring-line" />
             ))}
           </span>}
           <div className="min-w-0 flex-1">

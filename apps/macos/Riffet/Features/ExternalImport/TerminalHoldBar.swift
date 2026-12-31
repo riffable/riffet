@@ -34,7 +34,7 @@ struct TerminalHoldBar: View {
                 .fill(palette.bgElevated)
                 .elevation(.float)
         )
-        .overlay(RoundedRectangle(cornerRadius: Radius.floating, style: .continuous).strokeBorder(palette.line, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: Radius.floating, style: .continuous).strokeBorder(palette.line, lineWidth: 0.5))
         .onChange(of: session.id) { _, _ in error = nil }
         .confirmSheet("结束终端中的进程？", isPresented: $confirming, action: SheetAction("结束进程", kind: .danger) { Task { await release(force: true) } })
     }

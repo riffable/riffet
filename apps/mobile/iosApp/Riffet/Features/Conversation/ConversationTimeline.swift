@@ -1013,10 +1013,6 @@ private struct ConversationSessionReferenceChip: View {
                 .padding(.horizontal, 10)
                 .frame(minHeight: 28)
                 .background(palette.bgSubtle, in: shape)
-                .overlay {
-                    shape.strokeBorder(palette.line, lineWidth: 1)
-                        .allowsHitTesting(false)
-                }
         }
         .buttonStyle(RiffetDimPressStyle())
         .sheet(isPresented: $opened) {

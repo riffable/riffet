@@ -198,7 +198,7 @@ function ZoomableImageFrame({ src, name, label, path, className, size, maxHeight
     }
     return (
       <span
-        className={cn('flex max-w-full items-center justify-center gap-1.5 overflow-hidden rounded-container border border-line bg-subtle px-2 text-xs text-fg-3', className)}
+        className={cn('flex max-w-full items-center justify-center gap-1.5 overflow-hidden rounded-container bg-subtle px-2 text-xs text-fg-3 ring-[0.5px] ring-inset ring-line', className)}
         style={known
           ? { width: fitWidth(known, maxHeight), aspectRatio: `${known.width} / ${known.height}`, maxHeight }
           : { width: box.width, height: Math.min(box.height, maxHeight) }}
@@ -219,7 +219,7 @@ function ZoomableImageFrame({ src, name, label, path, className, size, maxHeight
             data-image-thumb
             data-pending={pending || undefined}
             className={cn(
-              'relative h-auto max-w-full rounded-container border border-line object-contain',
+              'relative h-auto max-w-full rounded-container object-contain ring-[0.5px] ring-line',
               (placeholder || settling !== undefined) && 'transition-[height,opacity] duration-[var(--duration-base)] ease-out-soft',
               settling !== undefined && 'object-cover object-top',
               pending && 'opacity-0',

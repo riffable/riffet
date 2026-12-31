@@ -693,10 +693,12 @@ struct TranscriptCallRowPreview: View {
             spec.isCurrent ? palette.bgActive : (hovering && spec.canOpen ? palette.bgHover : palette.bgSubtle),
             in: RoundedRectangle(cornerRadius: Radius.container, style: .continuous)
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.container, style: .continuous)
-                .strokeBorder(spec.isCurrent ? palette.lineStrong : palette.line, lineWidth: 1)
-        )
+        .overlay {
+            if spec.isCurrent {
+                RoundedRectangle(cornerRadius: Radius.container, style: .continuous)
+                    .strokeBorder(palette.lineStrong, lineWidth: 0.5)
+            }
+        }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture { if spec.canOpen { onOpen() } }

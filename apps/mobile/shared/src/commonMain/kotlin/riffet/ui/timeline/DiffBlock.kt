@@ -149,7 +149,7 @@ internal fun DiffBlock(
         Modifier
             .fillMaxWidth()
             .clip(shape)
-            .border(designMetrics.hairlineWidth, colors.line, shape),
+            .border(designMetrics.hairlineWidth / 2, colors.line, shape),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

@@ -522,10 +522,6 @@ struct ConversationComposer: View {
                                 .padding(.trailing, RiffetSidePanes.subtitleGap / 2)
                                 .frame(minHeight: 28)
                                 .background(palette.bgSubtle, in: shape)
-                                .overlay {
-                                    shape.strokeBorder(palette.line, lineWidth: 1)
-                                        .allowsHitTesting(false)
-                                }
                             }
                         }
                         .padding(.horizontal, RiffetMetrics.groupGap)

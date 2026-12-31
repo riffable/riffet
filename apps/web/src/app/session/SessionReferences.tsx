@@ -13,7 +13,7 @@ import { Markdown } from './Markdown';
 export function MentionedAgents({ agents }: { agents?: readonly AgentMention[] }) {
   if (!agents?.length) return null;
   return <div className="flex max-w-[min(80%,600px)] flex-wrap justify-end gap-2 max-sm:max-w-[84%]">
-    {agents.map(agent => <span key={agent.memberId ? `member:${agent.memberId}` : `${agent.backendId}/${agent.backendProfileId ?? ''}`} className="inline-flex min-h-7 max-w-64 items-center gap-1.5 rounded-control border border-line bg-subtle px-2 text-xs text-fg-2">
+    {agents.map(agent => <span key={agent.memberId ? `member:${agent.memberId}` : `${agent.backendId}/${agent.backendProfileId ?? ''}`} className="inline-flex min-h-7 max-w-64 items-center gap-1.5 rounded-control bg-subtle px-2 text-xs text-fg-2">
       <AgentLogo backend={agent.backendId} size={12} /><span className="truncate">{agent.memberId ? (agent.label || agent.memberId) : backendLabel(agent.backendId)}</span>
     </span>)}
   </div>;
@@ -60,7 +60,7 @@ export function SessionReferences({ references, recipientSessionId, onOpenSessio
   };
   return <>
     <div className="flex max-w-[min(80%,600px)] flex-wrap justify-end gap-2 max-sm:max-w-[84%]">
-      {references.map(reference => <button key={reference.sessionId} type="button" onClick={() => { requestRevision.current += 1; setLoading(false); setSelected(reference); setOriginal(undefined); setError(''); }} className="inline-flex min-h-7 max-w-64 items-center gap-1.5 rounded-control border border-line bg-subtle px-2 text-xs text-fg-2 transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11">
+      {references.map(reference => <button key={reference.sessionId} type="button" onClick={() => { requestRevision.current += 1; setLoading(false); setSelected(reference); setOriginal(undefined); setError(''); }} className="inline-flex min-h-7 max-w-64 items-center gap-1.5 rounded-control bg-subtle px-2 text-xs text-fg-2 transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11">
         <AgentLogo backend={reference.backendId} size={12} /><span className="truncate">{reference.title}</span>
       </button>)}
     </div>

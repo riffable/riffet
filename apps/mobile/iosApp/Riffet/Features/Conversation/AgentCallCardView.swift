@@ -163,7 +163,7 @@ struct AgentCallCardView: View {
                                 .padding(.horizontal, RiffetMetrics.floatingGap)
                                 .padding(.vertical, RiffetMetrics.floatingGap / 4)
                                 .background(palette.warningSoft, in: Capsule())
-                                .overlay(Capsule().strokeBorder(palette.warning.opacity(0.45), lineWidth: 1))
+                                .overlay(Capsule().strokeBorder(palette.warning.opacity(0.45), lineWidth: 0.5))
                         } else {
                             Text(statusText)
                                 .riffetFont(.caption)
@@ -212,7 +212,7 @@ struct AgentCallCardView: View {
             .background(palette.bgMuted, in: shape)
             .overlay {
                 if isWaiting {
-                    shape.strokeBorder(palette.warning.opacity(0.45), lineWidth: 1)
+                    shape.strokeBorder(palette.warning.opacity(0.45), lineWidth: 0.5)
                 }
             }
             .contentShape(shape)

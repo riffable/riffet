@@ -1,7 +1,6 @@
 package riffet.ui.timeline
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -233,7 +232,6 @@ private fun FileAttachmentGroup(fileAttachments: List<UserAttachment>) {
     val hiddenCount = (fileAttachments.size - MAX_VISIBLE_FILES).coerceAtLeast(0)
     val visible = if (expanded || hiddenCount == 0) fileAttachments else fileAttachments.take(MAX_VISIBLE_FILES)
     val colors = TimelineTheme.colors
-    val surfaces = LocalRiffetSurfaces.current
     val style = LocalInterfaceStyle.current
     val metrics = style.metrics
     val shape = RoundedCornerShape(style.controlRadius)
@@ -264,8 +262,7 @@ private fun FileAttachmentGroup(fileAttachments: List<UserAttachment>) {
                 modifier = Modifier
                     .heightIn(min = metrics.chipHeight)
                     .clip(shape)
-                    .background(surfaces.card)
-                    .border(1.dp, colors.line, shape)
+                    .background(colors.bgSubtle)
                     .clickable(role = Role.Button, onClickLabel = label) { expanded = !expanded }
                     .padding(horizontal = metrics.controlInset, vertical = compactGap),
                 contentAlignment = Alignment.Center,

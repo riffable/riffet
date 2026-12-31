@@ -274,7 +274,7 @@ export const UserMessage = memo(function UserMessage({ rememberKey, stopShown = 
           'min-w-11 break-words rounded-bubble px-4 text-base leading-[1.65] text-fg',
           multilineBody ? 'py-3' : 'py-2.5',
           markdown ? 'max-w-[min(88%,640px)]' : 'max-w-[min(80%,600px)] max-sm:max-w-[84%] whitespace-pre-wrap',
-          peerSender ? 'bg-accent-soft ring-1 ring-inset ring-accent/15' : 'bg-bubble',
+          peerSender ? 'bg-accent-soft ring-[0.5px] ring-inset ring-accent/20' : 'bg-bubble',
           dimmed && 'line-through decoration-fg-4',
         )}>
           <CollapsibleUserBubble rememberKey={effectiveRememberKey} disabled={Boolean(more)}>

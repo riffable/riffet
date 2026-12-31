@@ -894,7 +894,6 @@ struct AttachmentChip: View {
         .padding(.horizontal, Space.sm)
         .frame(minWidth: 160, maxWidth: 220, minHeight: 44, maxHeight: 44, alignment: .leading)
         .background(hovering ? palette.bgHover : palette.bgSubtle, in: shape)
-        .overlay(shape.strokeBorder(palette.line, lineWidth: 1))
         .tip(item.file.name)
     }
 

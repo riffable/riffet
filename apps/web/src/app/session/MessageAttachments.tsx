@@ -60,7 +60,7 @@ function declaredSize(value: { width?: unknown; height?: unknown }): { width: nu
 const metadataCache = boundedCache<string, UserAttachment>({ limit: 500 });
 registerBounded('attachment-metadata', metadataCache, 500);
 
-const attachmentChip = 'inline-flex min-h-7 min-w-0 max-w-[min(14rem,100%)] items-center gap-1 rounded-control border border-line bg-subtle px-2 text-xs text-fg-2 no-hover:min-h-11';
+const attachmentChip = 'inline-flex min-h-7 min-w-0 max-w-[min(14rem,100%)] items-center gap-1 rounded-control bg-subtle px-2 text-xs text-fg-2 no-hover:min-h-11';
 
 export type ImageGalleryVariant = 'single' | 'medium' | 'grid' | 'tile';
 
@@ -336,7 +336,7 @@ export const MessageAttachments = memo(function MessageAttachments({ attachments
             <button
               type="button"
               onClick={() => setFilesExpanded(true)}
-              className="inline-flex h-11 items-center rounded-container border border-line bg-subtle px-3 text-xs text-fg-2 transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus"
+              className="inline-flex h-11 items-center rounded-container bg-subtle px-3 text-xs text-fg-2 transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus"
             >
               <Trans>还有 {hiddenFileCount} 个文件</Trans>
             </button>

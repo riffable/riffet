@@ -376,10 +376,6 @@ struct ConversationFileCardSurface<Trailing: View>: View {
         .padding(.horizontal, RiffetMetrics.floatingGap)
         .frame(minWidth: 160, maxWidth: 220, minHeight: 44, maxHeight: 44, alignment: .leading)
         .background(palette.bgSubtle, in: shape)
-        .overlay {
-            shape.strokeBorder(palette.line, lineWidth: 1)
-                .allowsHitTesting(false)
-        }
     }
 }
 
@@ -638,7 +634,7 @@ struct ConversationUserBubble: View {
             .background(bubbleFill, in: shape)
             .overlay {
                 if isOtherSender {
-                    shape.strokeBorder(palette.accent.opacity(0.15), lineWidth: 1)
+                    shape.strokeBorder(palette.accent.opacity(0.2), lineWidth: 0.5)
                         .allowsHitTesting(false)
                 }
             }
@@ -675,10 +671,6 @@ struct ConversationUserQuoteStrip: View {
                 .padding(.horizontal, RiffetSidePanes.barGap)
                 .padding(.vertical, RiffetTranscript.listItemGap)
                 .background(palette.bgSubtle.opacity(0.6), in: shape)
-                .overlay {
-                    shape.strokeBorder(palette.line, lineWidth: 1)
-                        .allowsHitTesting(false)
-                }
             }
             .buttonStyle(RiffetDimPressStyle())
             .sheet(isPresented: $showFull) {

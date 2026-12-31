@@ -681,10 +681,6 @@ struct TranscriptSlashCardPreview: View {
         }
         .padding(Space.lg)
         .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
-                .strokeBorder(palette.line, lineWidth: 1)
-        )
     }
 
     private func toneColor(_ tone: SlashCardSpec.Tone) -> Color {

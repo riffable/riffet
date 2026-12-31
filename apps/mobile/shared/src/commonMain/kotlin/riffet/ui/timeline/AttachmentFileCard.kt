@@ -1,7 +1,6 @@
 package riffet.ui.timeline
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,7 +26,6 @@ import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
 import riffet.theme.RiffetColors
 import riffet.ui.design.LocalInterfaceStyle
-import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.files.formatBytes
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
@@ -58,7 +56,6 @@ internal fun AttachmentFileCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalRiffetColors.current
-    val surfaces = LocalRiffetSurfaces.current
     val type = LocalRiffetTypography.current
     val style = LocalInterfaceStyle.current
     val metrics = style.metrics
@@ -87,8 +84,7 @@ internal fun AttachmentFileCard(
             .heightIn(min = metrics.controlHeight)
             .widthIn(min = FileCardMinWidth, max = FileCardMaxWidth)
             .clip(shape)
-            .background(surfaces.card)
-            .border(1.dp, colors.line, shape),
+            .background(colors.bgSubtle),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {

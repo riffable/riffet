@@ -6,7 +6,6 @@ import riffet.ui.theme.LocalRiffetMotion
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
@@ -540,7 +539,6 @@ private fun UserQuoteBar(
             .height(IntrinsicSize.Min)
             .clip(shape)
             .background(colors.bgSubtle.copy(alpha = 0.6f))
-            .border(1.dp, colors.line, shape)
             .clickable(
                 role = Role.Button,
                 onClickLabel = stringResource(Res.string.timeline_quote),
@@ -760,7 +758,6 @@ private fun SessionReferenceChip(
     val openSource = LocalSessionReferenceOpen.current
     val scope = rememberCoroutineScope()
     val colors = TimelineTheme.colors
-    val surfaces = LocalRiffetSurfaces.current
     val style = LocalInterfaceStyle.current
     val metrics = style.metrics
     val shape = RoundedCornerShape(style.controlRadius)
@@ -774,8 +771,7 @@ private fun SessionReferenceChip(
             .widthIn(max = maxWidth)
             .heightIn(min = metrics.inlineControlHeight)
             .clip(shape)
-            .background(surfaces.card)
-            .border(1.dp, colors.line, shape)
+            .background(colors.bgSubtle)
             .clickable(role = Role.Button, onClickLabel = reference.title) { opened = true }
             .padding(horizontal = metrics.controlInset, vertical = metrics.controlInset / 2),
         verticalAlignment = Alignment.CenterVertically,

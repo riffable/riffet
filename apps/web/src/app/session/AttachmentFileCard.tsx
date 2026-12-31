@@ -159,9 +159,9 @@ export function AttachmentFileCard({
   );
 
   const shellClass = cn(
-    'group/filecard relative inline-flex h-11 min-w-[148px] max-w-[min(220px,100%)] items-center gap-2 rounded-container border border-line bg-subtle px-2.5 text-left transition-colors',
+    'group/filecard relative inline-flex h-11 min-w-[148px] max-w-[min(220px,100%)] items-center gap-2 rounded-container bg-subtle px-2.5 text-left transition-colors',
     (onOpen || href) && !disabled && 'hover:bg-hover',
-    isError && 'border-danger/30',
+    isError && 'ring-[0.5px] ring-inset ring-danger/35',
     onRemove && 'pr-8 no-hover:pr-11',
     className,
   );

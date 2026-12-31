@@ -1308,7 +1308,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
             type="button"
             onClick={backToLive}
             className={cn(
-              'absolute left-1/2 z-10 inline-flex h-7 no-hover:h-11 -translate-x-1/2 items-center gap-1.5 rounded-full border border-line bg-elevated/95 px-3 text-xs font-medium text-fg-2 shadow-soft backdrop-blur transition-colors hover:text-fg',
+              'absolute left-1/2 z-10 inline-flex h-7 no-hover:h-11 -translate-x-1/2 items-center gap-1.5 rounded-full bg-elevated/95 px-3 text-xs font-medium text-fg-2 shadow-soft ring-[0.5px] ring-line-strong backdrop-blur transition-colors hover:text-fg',
               floatingDots ? 'bottom-7' : 'bottom-3',
             )}
           >

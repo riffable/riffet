@@ -154,7 +154,7 @@ extension TextLayoutView: HoverTarget {
 /// A rounded fill and stroke, drawn by the layer itself (no backing store).
 final class BoxView: FragmentView {
     private var spec = BoxSpec()
-    var strokeWidth: CGFloat = 1 { didSet { needsDisplay = true } }
+    var strokeWidth: CGFloat = 0.5 { didSet { needsDisplay = true } }
 
     override var wantsUpdateLayer: Bool { true }
 

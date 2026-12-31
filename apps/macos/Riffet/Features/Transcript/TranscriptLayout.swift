@@ -328,7 +328,7 @@ struct RowBuilder {
                 let stripW = min(limit, max(44, max(shownQuote.size.width, toggleSize?.width ?? 0) + 28))
                 let stripH = shownQuote.size.height + 12 + (toggleSize.map { $0.height + 2 } ?? 0)
                 let stripX = x + width - stripW
-                fragments.append(Fragment(frame: CGRect(x: stripX, y: cursor, width: stripW, height: stripH), kind: .box(BoxSpec(fill: style.color(\.bgSubtle, 0.6), stroke: style.color(\.line), radius: style.radii.control))))
+                fragments.append(Fragment(frame: CGRect(x: stripX, y: cursor, width: stripW, height: stripH), kind: .box(BoxSpec(fill: style.color(\.bgSubtle, 0.6), radius: style.radii.control))))
                 fragments.append(Fragment(frame: CGRect(x: stripX + 8, y: cursor + 6, width: 2, height: max(8, shownQuote.size.height)), kind: .box(BoxSpec(fill: style.color(\.lineStrong), radius: 1))))
                 fragments.append(Fragment(frame: CGRect(x: stripX + 16, y: cursor + 6, width: shownQuote.size.width, height: shownQuote.size.height), kind: .text(shownQuote, selectable: true)))
                 if let toggle, let toggleSize {

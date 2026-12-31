@@ -154,7 +154,7 @@ internal fun AgentCallCard(
             .fillMaxWidth()
             .clip(shape)
             .background(colors.bgMuted)
-            .then(if (isWaiting) Modifier.border(1.dp, colors.warning.copy(alpha = 0.45f), shape) else Modifier)
+            .then(if (isWaiting) Modifier.border(metrics.hairlineWidth / 2, colors.warning.copy(alpha = 0.45f), shape) else Modifier)
             .clickable(enabled = canOpen || hasDetails, role = Role.Button) {
                 if (callId != null && onOpenCall != null) onOpenCall(callId) else if (hasDetails) previewOpen = !previewOpen
             }
@@ -195,7 +195,7 @@ internal fun AgentCallCard(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(colors.warning.copy(alpha = 0.14f))
-                            .border(1.dp, colors.warning.copy(alpha = 0.45f), CircleShape)
+                            .border(metrics.hairlineWidth / 2, colors.warning.copy(alpha = 0.45f), CircleShape)
                             .padding(horizontal = 7.dp, vertical = 1.dp),
                     ) {
                         Text(

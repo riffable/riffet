@@ -47,7 +47,7 @@ function Chip({ icon, children, meta, title, removeLabel, disabled, onRemove, on
   const label = removeLabel ?? t`移除`;
   return (
     <Tip label={title}>
-      <span className="group/chip inline-flex min-h-7 max-w-64 min-w-0 items-center gap-1 rounded-control border border-line bg-subtle pl-2 pr-1 text-xs text-fg-2">
+      <span className="group/chip inline-flex min-h-7 max-w-64 min-w-0 items-center gap-1 rounded-control bg-subtle pl-2 pr-1 text-xs text-fg-2">
         <span className="shrink-0 text-fg-3 [&_svg]:size-3">{icon}</span>
         {onOpen ? <button type="button" data-attachment-tile disabled={disabled} onClick={onOpen} className="min-h-11 min-w-0 truncate rounded-piece text-left hover:underline focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:min-h-0">{children}</button> : <span className="min-w-0 truncate">{children}</span>}
         {meta && <span className="shrink-0 tabular-nums text-fg-3">{meta}</span>}
@@ -110,7 +110,7 @@ function ImageTile({ attachment, disabled, onRemove, onError }: {
          */
         className="group/remove absolute -right-5 -top-5 grid size-11 place-items-center rounded-full disabled:pointer-events-none disabled:opacity-50 md:-right-3 md:-top-3 md:size-6"
       >
-        <span aria-hidden className="grid size-6 place-items-center rounded-full border border-line bg-elevated/95 text-fg-2 shadow-soft transition-colors group-hover/remove:bg-hover group-hover/remove:text-fg md:size-5"><IconX className="size-3" /></span>
+        <span aria-hidden className="grid size-6 place-items-center rounded-full bg-elevated/95 text-fg-2 shadow-soft ring-[0.5px] ring-line-strong transition-colors group-hover/remove:bg-hover group-hover/remove:text-fg md:size-5"><IconX className="size-3" /></span>
       </button>
     </span>
   );

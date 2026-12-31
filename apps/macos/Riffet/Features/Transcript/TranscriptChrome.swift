@@ -510,7 +510,7 @@ final class TurnPreviewView: NSView {
         guard let style, let layer else { return }
         layer.backgroundColor = style.color(\.bgPopover).cgColor
         layer.borderColor = style.color(\.line).cgColor
-        layer.borderWidth = 1
+        layer.borderWidth = 0.5
         layer.cornerRadius = style.radii.container
         layer.cornerCurve = .continuous
     }
@@ -583,7 +583,7 @@ final class BackToBottomView: NSView {
         guard let style, let layer else { return }
         layer.backgroundColor = style.color(\.bgElevated).cgColor
         layer.borderColor = style.color(\.lineStrong).cgColor
-        layer.borderWidth = 1
+        layer.borderWidth = 0.5
         layer.cornerRadius = bounds.height / 2
     }
 
@@ -681,7 +681,7 @@ final class InteractionPillView: NSView {
         guard let style, let layer else { return }
         layer.backgroundColor = style.color(\.bgElevated).cgColor
         layer.borderColor = style.color(\.warning, hovered ? 0.8 : 0.55).cgColor
-        layer.borderWidth = 1
+        layer.borderWidth = 0.5
         layer.cornerRadius = bounds.height / 2
         dot.layer?.backgroundColor = style.color(\.warning).cgColor
         dot.layer?.cornerRadius = Self.dotSize / 2
